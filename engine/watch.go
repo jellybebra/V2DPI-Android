@@ -10,8 +10,8 @@ import (
 // interval between requests. The player controls all retries and quality.
 const (
 	helloWait       = 950 * time.Millisecond
-	firstWait       = 2400 * time.Millisecond
-	retryWait       = 1350 * time.Millisecond
+	firstWait       = 1950 * time.Millisecond
+	retryWait       = 330 * time.Millisecond
 	remoteWait      = 1700 * time.Millisecond
 	reuseWait       = 2300 * time.Millisecond
 	remoteReuseWait = 4200 * time.Millisecond

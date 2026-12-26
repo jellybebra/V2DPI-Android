@@ -1,0 +1,3 @@
+version,android,server_saved,launch,nominal_window_s,tls_connections,closed_streams,total_tx_bytes,total_rx_bytes,largest_rx_bytes
+0.1.6,16,yes,fresh,23,8,8,43753,291090,231204
+0.1.6,16,yes,restart,12,4,4,10958,29114,8726

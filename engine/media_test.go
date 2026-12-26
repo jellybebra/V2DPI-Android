@@ -258,3 +258,40 @@ func TestPrimaryLateFirstReplyKeepsStreamOpen(t *testing.T) {
 		reply()
 	})
 }
+
+// A reply inside the short retry window must cancel the timeout. The next
+// independent connection to that endpoint still gets a full first attempt.
+func TestPrimaryRetryCanRecover(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var slot retrySlot
+		for attempt, replyAt := range []time.Duration{0, 300 * time.Millisecond, 1723 * time.Millisecond} {
+			local, peer := net.Pipe()
+			c := &recordConn{Conn: local, ready: true, retries: &slot}
+			c.startWatch(true)
+			readReply := func() {
+				go func() { _, _ = peer.Write([]byte("reply")) }()
+				if _, err := io.ReadFull(c, make([]byte, 5)); err != nil {
+					t.Fatalf("attempt %d failed at %v: %v", attempt, replyAt, err)
+				}
+			}
+			readReply()
+			c.demand(requestBytes)
+			if attempt == 0 {
+				time.Sleep(firstWait)
+				synctest.Wait()
+				if peer.SetReadDeadline(time.Now().Add(time.Second)) == nil {
+					t.Fatal("silent first attempt did not close")
+				}
+			} else {
+				time.Sleep(replyAt)
+				readReply()
+				time.Sleep(firstWait)
+				synctest.Wait()
+				readReply()
+			}
+			c.Close()
+			peer.Close()
+		}
+		time.Sleep(retryWindow)
+	})
+}

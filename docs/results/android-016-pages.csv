@@ -1,0 +1,4 @@
+version,android,route,site,result,navigation_status,initial_error_status,visible_characters,images,resources,elapsed_ms
+0.1.6,16,FI-TLS-ECH,medium.com,page,200,403,598,1,114,15071
+0.1.6,16,FI-TLS-ECH,www.patreon.com,page,200,0,2630,33,79,15051
+0.1.6,16,FI-TLS-ECH,chatgpt.com,page,200,0,409,0,206,15048
