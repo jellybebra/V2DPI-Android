@@ -24,9 +24,9 @@ private const val VIDEO_REDIRECTOR = """^redirector\.googlevideo\.com$"""
 
 fun networkOptions(profile: Profile, catalog: Catalog): String {
     val upstream = profile.resolver
-    fun dns(tag: String) = obj(
-        "type" to "https", "tag" to tag, "server" to upstream.address,
-        "tls" to obj("enabled" to true, "server_name" to upstream.tlsName),
+    fun dns(tag: String, resolver: Resolver = upstream) = obj(
+        "type" to "https", "tag" to tag, "server" to resolver.address,
+        "tls" to obj("enabled" to true, "server_name" to resolver.tlsName),
     )
 
     val servers = JSONArray().put(dns("doh"))
@@ -68,6 +68,58 @@ fun networkOptions(profile: Profile, catalog: Catalog): String {
         }
     }
 
+    // Service lookups stay below user overrides and VLESS lookups. Each hint is
+    // a fixed public EDNS prefix, never the device's IP or the local network.
+    fun tuneSites(services: List<Service>) {
+        val active = services.map { it.id }.toSet()
+        if ("discord" in active) {
+            servers.put(dns("discord-doh").put("type", "ordered-https"))
+            dnsRules.put(obj("domain" to listOf("discord.com", "cdn.prod.website-files.com"), "query_type" to "A",
+                "action" to "route", "server" to "discord-doh"))
+        }
+        if (upstream == Resolver.CLOUDFLARE) return
+        val alternate = if (upstream == Resolver.AUTO) "google" else "doh"
+        var used = false
+        fun query(key: String, hosts: List<String>, hint: String?, tag: String): JSONObject {
+            used = true
+            return obj(key to hosts, "query_type" to "A", "action" to "evaluate",
+                "server" to alternate, "tag" to tag, "timeout" to "1100ms").also {
+                if (hint != null) it.put("client_subnet", hint)
+            }
+        }
+        // Return a complete secure DNS reply. If no candidate matched, the
+        // normal resolver still handles this name. Tags isolate the lookups.
+        fun choose(host: String, hints: List<String?>, networks: List<String>) {
+            hints.forEachIndexed { index, hint ->
+                val tag = "$host-$index"
+                dnsRules.put(query("domain", listOf(host), hint, tag))
+                dnsRules.put(obj("match_response" to tag, "ip_cidr" to networks, "action" to "respond"))
+            }
+        }
+        fun regional(key: String, hosts: List<String>, hint: String, tag: String) {
+            if (hosts.isEmpty()) return
+            dnsRules.put(query(key, hosts, hint, tag))
+            dnsRules.put(obj("match_response" to tag, "ip_accept_any" to true, "action" to "respond"))
+        }
+        if ("discord" in active) {
+            choose("cdn.localizeapi.com", listOf(null, "77.88.8.0/24"),
+                listOf("8.47.69.5/32", "8.6.112.5/32"))
+        }
+        if ("twitter" in active) {
+            choose("abs.twimg.com", listOf("1.1.1.0/24", "208.67.222.0/24", "0.0.0.0/0"),
+                listOf("199.232.0.0/16", "151.101.0.0/16"))
+        }
+        if ("linkedin" in active) {
+            choose("www.linkedin.com", listOf("8.8.4.0/24", "94.140.14.0/24", "208.67.222.0/24", "4.2.2.0/24"),
+                listOf("130.211.32.14/32", "151.101.0.0/16"))
+        }
+        if ("soundcloud" in active)
+            regional("domain", listOf("m.soundcloud.com"), "9.9.9.0/24", "soundcloud")
+        val meta = services.filter { it.id == "facebook" || it.id == "instagram" }.flatMap { it.domains }
+        regional("domain_suffix", meta, "208.67.222.0/24", "meta")
+        if (used && upstream == Resolver.AUTO) servers.put(dns(alternate, Resolver.GOOGLE))
+    }
+
     if (!profile.allVless) {
         rules.put(obj("port" to listOf(80, 443), "action" to "sniff", "timeout" to "300ms"))
         if (profile.preset == Preset.CUSTOM) profile.custom.entries.sortedByDescending { it.key.length }.forEach { (domain, mode) ->
@@ -77,6 +129,11 @@ fun networkOptions(profile: Profile, catalog: Catalog): String {
         for (route in listOf(Route.VLESS, Route.DPI)) {
             val services = groups[route].orEmpty()
             if (route == Route.DPI) {
+                tuneSites(services)
+                if (services.any { it.id == "telegram" && it.networks.isNotEmpty() }) {
+                    rules.put(obj("domain" to listOf("telegram.org", "t.me", "core.telegram.org"),
+                        "network" to "tcp", "port" to 443, "action" to "route", "outbound" to "telegram-ws"))
+                }
                 // Site-specific direct connections come after user overrides. In
                 // particular, they never override a VLESS rule for this service.
                 val exceptions = services.flatMap { it.directInDpi }
@@ -91,6 +148,14 @@ fun networkOptions(profile: Profile, catalog: Catalog): String {
                 }
             }
             addSites(route, services.flatMap { it.domains }.distinct())
+            if (route == Route.DPI) {
+                val networks = services.firstOrNull { it.id == "telegram" }?.networks.orEmpty()
+                if (networks.isNotEmpty()) {
+                    outbounds.put(obj("type" to "telegram-ws", "tag" to "telegram-ws"))
+                    rules.put(obj("ip_cidr" to networks, "port" to listOf(80, 443, 5222),
+                        "network" to "tcp", "action" to "route", "outbound" to "telegram-ws"))
+                }
+            }
             if (route == Route.VLESS) {
                 val ranges = services.flatMap { it.networks }
                 if (ranges.isNotEmpty()) rules.put(obj("ip_cidr" to ranges, "action" to "route", "outbound" to "vless"))

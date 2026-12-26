@@ -105,7 +105,7 @@ fun CheckPage(model: AppModel, status: Status) {
             },
             text = {
                 Column {
-                    Line(target.host, 14, color = p.faint)
+                    Line(target.host + target.path.takeUnless { it == "/" }.orEmpty(), 14, color = p.faint, lines = 2)
                     for ((mode, result) in listOf("Без V2DPI" to checks.off[target.service],
                         "С V2DPI" to checks.on[target.service])) {
                         Section(mode)

@@ -24,7 +24,7 @@ func (m *meter) count(out adapter.Outbound) {
 		return
 	}
 	switch out.Tag() {
-	case "dpi":
+	case "dpi", "telegram-ws":
 		m.dpi.Add(1)
 	case "vless":
 		m.vless.Add(1)

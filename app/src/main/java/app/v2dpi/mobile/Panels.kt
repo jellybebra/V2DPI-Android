@@ -39,7 +39,7 @@ fun Choice(label: String, hint: String, chosen: Boolean, glyph: Glyph? = null,
 @Composable
 fun RouteChoices(selected: Route, hasServer: Boolean, service: Service? = null, change: (Route) -> Unit) {
     val hint = when {
-        service?.id == "telegram" -> "Только сайты Telegram по HTTPS"
+        service?.id == "telegram" -> "MTProto через WebSocket Telegram для дата-центров DC2 и DC4"
         service != null && service.directInDpi.isNotEmpty() ->
             "Напрямую для " + service.directInDpi.joinToString()
         else -> "Прямое соединение с обработкой TLS"
@@ -154,7 +154,8 @@ fun Popup(
                     }
                 }
                 Panel.DNS -> Resolver.entries.forEach { d ->
-                    Choice(d.label, d.address, d == profile.resolver) { change { it.copy(resolver = d) } }
+                    val hint = if (d == Resolver.AUTO) "Обычно Cloudflare, для части сайтов — Google" else d.address
+                    Choice(d.label, hint, d == profile.resolver) { change { it.copy(resolver = d) } }
                 }
                 Panel.THEME -> Appearance.entries.forEach { theme ->
                     Choice(theme.label, "", theme == profile.theme) { change { it.copy(theme = theme) } }

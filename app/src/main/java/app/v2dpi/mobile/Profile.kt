@@ -14,6 +14,7 @@ enum class Preset(val title: String) {
 }
 
 enum class Resolver(val label: String, val address: String, val tlsName: String) {
+    AUTO("Автоматически", "1.1.1.1", "cloudflare-dns.com"),
     CLOUDFLARE("Cloudflare", "1.1.1.1", "cloudflare-dns.com"),
     GOOGLE("Google", "8.8.8.8", "dns.google")
 }
@@ -43,11 +44,11 @@ class Catalog(json: String) {
         service("youtube", "YouTube", true),
         service("discord", "Discord", true),
         service("twitter", "X / Twitter", true),
-        service("instagram", "Instagram"),
+        service("instagram", "Instagram", true),
         service("facebook", "Facebook", true),
-        service("telegram", "Telegram"),
+        service("telegram", "Telegram", true),
         service("openai", "ChatGPT"),
-        service("linkedin", "LinkedIn", true),
+        service("linkedin", "LinkedIn", true, directInDpi = listOf("static.licdn.com")),
         service("soundcloud", "SoundCloud", true, directInDpi = listOf("m.soundcloud.com")),
         service("rutracker", "RuTracker", true),
         service("medium", "Medium"),
@@ -67,7 +68,7 @@ data class Profile(
     val custom: Map<String, Route> = emptyMap(),
     val server: Server? = null,
     val preset: Preset = Preset.BUILTIN,
-    val resolver: Resolver = Resolver.CLOUDFLARE,
+    val resolver: Resolver = Resolver.AUTO,
     val excluded: Set<String> = emptySet(),
     val theme: Appearance = Appearance.SYSTEM,
 ) {

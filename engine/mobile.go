@@ -55,6 +55,8 @@ const (
 	maxPlaintext = 1 << 14
 	largeHello   = 1350
 	shortDelay   = 22 * time.Millisecond
+	siteChunk    = 1240
+	xSitePause   = 3 * time.Millisecond
 )
 
 type pattern uint8
@@ -62,6 +64,8 @@ type pattern uint8
 const (
 	regular pattern = iota
 	short
+	site
+	xSite
 	media
 	primaryMedia
 )
@@ -139,6 +143,21 @@ func frameHello(data []byte) (wire []byte, mode pattern, incomplete bool) {
 		}
 		return wire, mode, false
 	}
+	// Limit longer TCP pacing to the exact login hosts measured on Android.
+	// Keep the site's static assets, custom domains, and video traffic separate.
+	if end >= largeHello {
+		switch strings.ToLower(name.ServerName) {
+		case "www.instagram.com", "www.facebook.com", "m.facebook.com", "www.linkedin.com":
+			mode = site
+		case "x.com":
+			mode = xSite
+		}
+		if mode == site || mode == xSite {
+			appendRecord(pos + name.Length/2)
+			appendRecord(end)
+			return append(wire, data[end:]...), mode, false
+		}
+	}
 	for i, label := range labels {
 		if len(label) == 0 || len(label) > 63 {
 			return data, regular, false
@@ -200,9 +219,20 @@ func (c *recordConn) Write(data []byte) (int, error) {
 	}
 	// Short Android/Conscrypt hellos fit in one TCP segment. Only the initial
 	// handshake on selected sites incurs this delay, never subsequent data.
-	if mode == short {
+	if mode == xSite {
+		if err := send(c.Conn, wire[:siteChunk]); err != nil {
+			return 0, err
+		}
+		time.Sleep(xSitePause)
+		wire = wire[siteChunk:]
+	}
+	if mode == short || mode == site {
 		start := 0
-		for _, end := range []int{1, 2, 6} {
+		cuts := []int{1, 2, 6}
+		if mode == site {
+			cuts = append(cuts, siteChunk)
+		}
+		for _, end := range cuts {
 			if err := send(c.Conn, wire[start:end]); err != nil {
 				return 0, err
 			}

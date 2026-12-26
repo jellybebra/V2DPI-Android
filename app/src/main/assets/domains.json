@@ -1,7 +1,8 @@
 {
   "rutracker": [
     "rutracker.net",
-    "rutracker.org"
+    "rutracker.org",
+    "static.rutracker.cc"
   ],
   "steam": [
     "steampowered.com",
@@ -70,6 +71,7 @@
     "pin.it"
   ],
   "vercel": [
+    "vercel.com",
     "vercel.app",
     "vercel.sh"
   ],

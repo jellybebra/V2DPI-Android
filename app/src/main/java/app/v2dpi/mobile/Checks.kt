@@ -13,7 +13,7 @@ import java.net.SocketTimeoutException
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
 
-data class Target(val service: String, val title: String, val host: String)
+data class Target(val service: String, val title: String, val host: String, val path: String = "/")
 
 // Use the mobile page directly. A fast redirect to a blocked page tells us
 // nothing about the destination and must not be reported as a successful test.
@@ -21,7 +21,7 @@ val targets = listOf(
     Target("youtube", "YouTube", "m.youtube.com"),
     Target("discord", "Discord", "discord.com"),
     Target("twitter", "X / Twitter", "x.com"),
-    Target("instagram", "Instagram", "www.instagram.com"),
+    Target("instagram", "Instagram", "www.instagram.com", "/accounts/login/"),
     Target("facebook", "Facebook", "m.facebook.com"),
     Target("soundcloud", "SoundCloud", "m.soundcloud.com"),
     Target("github", "GitHub", "github.com"),
@@ -96,10 +96,10 @@ suspend fun checkHost(target: Target, network: Network): Result {
                 tls.soTimeout = minOf(budget(), 4200)
                 tls.startHandshake()
                 stage = "HTTP"
-                val request = "GET / HTTP/1.1\r\nHost: ${target.host}\r\n" +
+                val request = "GET ${target.path} HTTP/1.1\r\nHost: ${target.host}\r\n" +
                     "User-Agent: Mozilla/5.0 (Linux; Android ${Build.VERSION.RELEASE}; Mobile) " +
                     "V2DPI/${BuildConfig.VERSION_NAME}\r\n" +
-                    "Accept: */*\r\nConnection: close\r\n\r\n"
+                    "Accept: */*\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n"
                 tls.outputStream.write(request.toByteArray(Charsets.US_ASCII))
                 val sample = ByteArray(32 * 1024)
                 val input = tls.inputStream

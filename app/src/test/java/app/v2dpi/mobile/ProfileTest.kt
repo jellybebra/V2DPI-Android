@@ -16,7 +16,9 @@ class ProfileTest {
     @Test fun noServerNeeded() {
         val p = Profile()
         val config = JSONObject(networkOptions(p, catalog))
-        assertEquals(2, config.getJSONArray("outbounds").length())
+        val outbounds = config.getJSONArray("outbounds")
+        assertEquals(listOf("direct", "dpi", "telegram-ws"),
+            (0 until outbounds.length()).map { outbounds.getJSONObject(it).getString("tag") })
         assertFalse(config.toString().contains("vless"))
         assertTrue(config.getJSONObject("log").getBoolean("disabled"))
         assertEquals("direct", config.getJSONObject("route").getString("final"))
@@ -24,6 +26,87 @@ class ProfileTest {
         assertEquals(Route.DIRECT, p.route(catalog.byId.getValue("steam")))
         assertEquals("doh", config.getJSONObject("dns").getString("final"))
         assertFalse(config.toString().contains("override_address"))
+    }
+
+    @Test fun telegramAppRouteAndSharedHostsHonorUserSettings() {
+        val defaults = Profile()
+        assertEquals(Route.DPI, defaults.route(catalog.byId.getValue("telegram")))
+        assertEquals(Route.DPI, defaults.route(catalog.byId.getValue("instagram")))
+        assertTrue("static.rutracker.cc" in catalog.byId.getValue("rutracker").domains)
+        fun rules(p: Profile): List<JSONObject> {
+            val a = JSONObject(networkOptions(p, catalog)).getJSONObject("route").getJSONArray("rules")
+            return (0 until a.length()).map(a::getJSONObject)
+        }
+        val app = rules(defaults).single { it.has("ip_cidr") }
+        assertEquals("telegram-ws", app.getString("outbound"))
+        assertEquals("tcp", app.getString("network"))
+        assertEquals("[80,443,5222]", app.getJSONArray("port").toString())
+        assertTrue(app.toString().contains("149.154.160.0"))
+        val site = rules(defaults).first { it.toString().contains("t.me") }
+        assertEquals("telegram-ws", site.getString("outbound"))
+        assertEquals(443, site.getInt("port"))
+        val custom = Profile(preset = Preset.CUSTOM, server = parseServer(reality))
+        val forced = custom.copy(custom = mapOf("t.me" to Route.VLESS, "static.licdn.com" to Route.DIRECT))
+        assertEquals("vless", rules(forced).first { it.toString().contains("t.me") }.getString("outbound"))
+        assertEquals("direct", rules(forced).first { it.toString().contains("static.licdn.com") }.getString("outbound"))
+        for (route in listOf(Route.VLESS, Route.DIRECT)) {
+            val p = custom.copy(routes = mapOf("telegram" to route, "linkedin" to route, "discord" to route))
+            val raw = networkOptions(p, catalog)
+            assertFalse(raw.contains("telegram-ws"))
+            assertFalse(raw.contains("cdn.localizeapi.com"))
+            assertFalse(raw.contains("static.licdn.com"))
+            assertFalse(raw.contains("www.linkedin.com"))
+            assertFalse(raw.contains("ordered-https"))
+            if (route == Route.VLESS)
+                assertEquals("vless", rules(p).single { it.has("ip_cidr") }.getString("outbound"))
+            else assertFalse(rules(p).any { it.has("ip_cidr") })
+        }
+    }
+
+    @Test fun automaticDnsUsesOnlySelectedResolversAndRespectsPrivateRules() {
+        fun dns(p: Profile) = JSONObject(networkOptions(p, catalog)).getJSONObject("dns")
+        val auto = Profile()
+        assertEquals(Resolver.AUTO, auto.resolver)
+        assertEquals(auto, Profile.decode(auto.encode()))
+        val normal = dns(auto)
+        assertEquals("doh", normal.getString("final"))
+        assertTrue(normal.toString().contains("cloudflare-dns.com"))
+        assertTrue(normal.toString().contains("dns.google"))
+        val entries = normal.getJSONArray("rules")
+        val tags = mutableSetOf<String>()
+        for (i in 0 until entries.length()) {
+            val rule = entries.getJSONObject(i)
+            when (rule.getString("action")) {
+                "evaluate" -> {
+                    assertTrue(tags.add(rule.getString("tag")))
+                    assertEquals("A", rule.getString("query_type"))
+                    assertFalse(rule.toString().contains("googlevideo"))
+                    assertFalse(rule.toString().contains("youtube"))
+                }
+                "respond" -> assertTrue(tags.remove(rule.getString("match_response")))
+            }
+        }
+        assertTrue(tags.isEmpty())
+        val cf = auto.copy(resolver = Resolver.CLOUDFLARE)
+        val google = auto.copy(resolver = Resolver.GOOGLE)
+        assertEquals(cf, Profile.decode(cf.encode()))
+        assertEquals(google, Profile.decode(google.encode()))
+        assertFalse(dns(cf).toString().contains("dns.google"))
+        assertFalse(dns(cf).toString().contains("client_subnet"))
+        assertFalse(dns(google).toString().contains("cloudflare-dns.com"))
+        val server = parseServer(reality)
+        val full = dns(Profile(server = server, preset = Preset.FULL))
+        assertFalse(full.toString().contains("evaluate"))
+        assertFalse(full.toString().contains("discord-doh"))
+        assertEquals("private-doh", full.getString("final"))
+        val manual = Profile(preset = Preset.CUSTOM, server = server,
+            custom = mapOf("abs.twimg.com" to Route.VLESS, "instagram.com" to Route.DIRECT))
+        val all = dns(manual).getJSONArray("rules")
+        for ((host, upstream) in listOf("abs.twimg.com" to "private-doh", "instagram.com" to "doh")) {
+            val first = (0 until all.length()).map(all::getJSONObject).first { it.toString().contains(host) }
+            assertEquals(upstream, first.getString("server"))
+            assertEquals("route", first.getString("action"))
+        }
     }
 
     @Test fun normalizesInternationalDomains() {
@@ -139,7 +222,8 @@ class ProfileTest {
         val builtin = rules(Profile())
         val direct = (0 until builtin.length()).map(builtin::getJSONObject).first { it.toString().contains(host) }
         assertEquals("direct", direct.getString("outbound"))
-        assertEquals(host, direct.getJSONArray("domain").getString(0))
+        val names = direct.getJSONArray("domain")
+        assertTrue((0 until names.length()).any { names.getString(it) == host })
         val proxied = Profile(server = parseServer(reality), preset = Preset.CUSTOM,
             routes = mapOf("soundcloud" to Route.VLESS))
         assertFalse(rules(proxied).toString().contains(host))

@@ -1,0 +1,231 @@
+package main
+
+import (
+	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/tls"
+	"encoding/binary"
+	"io"
+	"net"
+	"sync"
+	"time"
+
+	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/log"
+	"github.com/sagernet/sing-box/option"
+	"github.com/sagernet/sing-box/protocol/direct"
+	"github.com/sagernet/sing/common/buf"
+	"github.com/sagernet/sing/common/bufio"
+	M "github.com/sagernet/sing/common/metadata"
+	N "github.com/sagernet/sing/common/network"
+	"github.com/sagernet/sing/service"
+	"golang.org/x/net/websocket"
+)
+
+const telegramIngress = "149.154.167.220:443"
+
+// The Android client opens TCP sockets to data centre IPs. A domain-only
+// rule cannot match them. No local proxy port or change to Telegram settings.
+type telegram struct {
+	adapter.Outbound
+	manager adapter.ConnectionManager
+}
+
+func newTelegram(ctx context.Context, r adapter.Router, l log.ContextLogger, tag string, o option.DirectOutboundOptions) (adapter.Outbound, error) {
+	directOut, err := direct.NewOutbound(ctx, r, l, tag, o)
+	if err != nil {
+		return nil, err
+	}
+	return &telegram{directOut, service.FromContext[adapter.ConnectionManager](ctx)}, nil
+}
+
+func (t *telegram) Type() string { return "telegram-ws" }
+
+// Telegram publishes the transport preamble format at
+// https://core.telegram.org/mtproto/mtproto-transports#transport-obfuscation.
+// Read only the public transport marker. Do not retain
+// the preamble, modify any bytes, or parse MTProto messages.
+func telegramHost(init []byte, addr string) string {
+	if len(init) != 64 {
+		return ""
+	}
+	block, err := aes.NewCipher(init[8:40])
+	if err != nil {
+		return ""
+	}
+	var header [64]byte
+	cipher.NewCTR(block, init[40:56]).XORKeyStream(header[:], init)
+	switch binary.LittleEndian.Uint32(header[56:60]) {
+	case 0xeeeeeeee, 0xefefefef, 0xdddddddd:
+	default:
+		return ""
+	}
+	return telegramEndpoint(addr)
+}
+
+// Telegram's direct Android transport does not populate the MTProxy DC field.
+// Use only published DC endpoints. Unknown destinations stay on the original path.
+func telegramEndpoint(addr string) string {
+	switch addr {
+	case "149.154.167.41", "149.154.167.51":
+		return "kws2.web.telegram.org"
+	case "149.154.167.91":
+		return "kws4.web.telegram.org"
+	case "149.154.167.222":
+		return "kws2-1.web.telegram.org"
+	case "149.154.166.120":
+		return "kws4-1.web.telegram.org"
+	}
+	return ""
+}
+
+func (t *telegram) NewConnection(ctx context.Context, c net.Conn, md adapter.InboundContext, close N.CloseHandlerFunc) {
+	var d N.Dialer = t.Outbound
+	addr := md.Destination.Addr.String()
+	if md.Protocol == "tls" && md.Destination.Port == 443 && addr == "149.154.167.99" && isTelegramSite(md.Domain) {
+		d = &telegramSiteDialer{t.Outbound}
+	} else if md.Protocol == "" && telegramEndpoint(addr) != "" &&
+		c.SetReadDeadline(time.Now().Add(time.Second)) == nil {
+		var init [64]byte
+		n, _ := io.ReadFull(c, init[:])
+		_ = c.SetReadDeadline(time.Time{})
+		if n > 0 {
+			c = bufio.NewCachedConn(c, buf.As(init[:n]))
+			if host := telegramHost(init[:n], addr); host != "" {
+				d = &telegramDialer{Dialer: t.Outbound, host: host}
+			}
+		}
+	}
+	t.manager.NewConnection(ctx, d, c, md, close)
+}
+
+// Limit the HTTPS fallback to the measured first-party entry points. The
+// client still authenticates the original hostname and handles all TLS bytes.
+func isTelegramSite(host string) bool {
+	switch host {
+	case "telegram.org", "t.me", "core.telegram.org":
+		return true
+	}
+	return false
+}
+
+type telegramSiteDialer struct{ N.Dialer }
+
+func (d *telegramSiteDialer) DialContext(ctx context.Context, network string, to M.Socksaddr) (net.Conn, error) {
+	if network != "tcp" || to.String() != "149.154.167.99:443" {
+		return d.Dialer.DialContext(ctx, network, to)
+	}
+	first, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
+	c, err := d.Dialer.DialContext(first, network, to)
+	cancel()
+	if err == nil {
+		return c, nil
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	return d.Dialer.DialContext(ctx, network, M.ParseSocksaddr(telegramIngress))
+}
+
+type telegramDialer struct {
+	N.Dialer
+	host string
+}
+
+// Use the same first-party ingress as desktop V2DPI. The socket goes through
+// VpnService.protect, and TLS must authenticate Telegram's DC hostname.
+func (d *telegramDialer) DialContext(ctx context.Context, network string, to M.Socksaddr) (net.Conn, error) {
+	if network == "tcp" && d.host != "" {
+		if ws, err := d.connectWS(ctx); err == nil {
+			return ws, nil
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
+	// No application bytes have been sent yet. Never replay a message on
+	// another connection once the manager has begun relaying.
+	return d.Dialer.DialContext(ctx, network, to)
+}
+
+func (d *telegramDialer) connectWS(ctx context.Context) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3500*time.Millisecond)
+	defer cancel()
+	cfg, err := websocket.NewConfig("wss://"+d.host+"/apiws", "https://web.telegram.org")
+	if err != nil {
+		return nil, err
+	}
+	cfg.Protocol = []string{"binary"}
+	raw, err := d.Dialer.DialContext(ctx, "tcp", M.ParseSocksaddr(telegramIngress))
+	if err != nil {
+		return nil, err
+	}
+	return upgradeTelegram(ctx, raw, cfg, &tls.Config{ServerName: d.host, MinVersion: tls.VersionTLS12})
+}
+
+func upgradeTelegram(ctx context.Context, raw net.Conn, cfg *websocket.Config, tc *tls.Config) (net.Conn, error) {
+	stop := context.AfterFunc(ctx, func() { raw.Close() })
+	deadline, _ := ctx.Deadline()
+	if err := raw.SetDeadline(deadline); err != nil {
+		stop()
+		raw.Close()
+		return nil, err
+	}
+	secure := tls.Client(raw, tc)
+	stream, err := websocket.NewClient(cfg, secure)
+	if !stop() {
+		return nil, ctx.Err()
+	}
+	if err != nil {
+		raw.Close()
+		return nil, err
+	}
+	if err = raw.SetDeadline(time.Time{}); err != nil {
+		raw.Close()
+		return nil, err
+	}
+	stream.PayloadType = websocket.BinaryFrame
+	return &telegramStream{Conn: stream, raw: raw}, nil
+}
+
+// Disconnect immediately on network handover, including a stalled writer.
+type telegramStream struct {
+	net.Conn
+	raw     net.Conn
+	writeMu sync.Mutex
+	writes  int
+}
+
+func (c *telegramStream) Close() error { return c.raw.Close() }
+
+// Use two binary frames during startup. The payload is a byte stream, and
+// only the first few writes may be paced. Never split the 64-byte header.
+func (c *telegramStream) Write(p []byte) (int, error) {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	if len(p) == 0 {
+		return 0, nil
+	}
+	offset := 0
+	if c.writes < 12 {
+		c.writes++
+		if len(p) > 80 {
+			cut := min(128, len(p)/2)
+			n, err := c.Conn.Write(p[:cut])
+			if err != nil {
+				return n, err
+			}
+			if n != cut {
+				return n, io.ErrShortWrite
+			}
+			offset = n
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	n, err := c.Conn.Write(p[offset:])
+	if err == nil && n+offset != len(p) {
+		err = io.ErrShortWrite
+	}
+	return n + offset, err
+}
