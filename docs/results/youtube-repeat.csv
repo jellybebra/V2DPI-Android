@@ -1,0 +1,3 @@
+android,video_id,last_check_ms,first_moving_1080p_sample_ms,last_moving_1080p_sample_ms,seek1_target_ms,seek1_resume_ms,seek2_target_ms,seek2_resume_ms,seek3_target_ms,seek3_resume_ms,new_media_connections_rx_bytes
+16,IB4J0K-Z7aA,339250,20090,339250,871279,766,3213520,1786,1401840,3565,121331245
+17,EW2hjUFRWZ0,310770,23930,310770,1645000,862,4026000,1739,301000,1292,24417187

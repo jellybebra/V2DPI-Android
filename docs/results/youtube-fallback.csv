@@ -1,0 +1,4 @@
+variant,android,video_id,last_check_ms,first_moving_1080p_sample_ms,last_moving_1080p_sample_ms,seek1_target_ms,seek1_resume_ms,seek2_target_ms,seek2_resume_ms,seek3_target_ms,seek3_resume_ms,new_media_connections_rx_bytes
+dns,16,EW2hjUFRWZ0,267820,24890,267820,1645000,931,4026000,1695,301000,1747,24833112
+dns,17,IB4J0K-Z7aA,115120,34780,45680,1377939,,,,,,10027998
+tcp,17,IB4J0K-Z7aA,199550,26000,199550,1373700,9581,3213520,5423,712160,1116,80530985
