@@ -1,0 +1,8 @@
+VPN=false
+github.com 200 701ms 532177 HTML_EOF github.com
+facebook.com  HEADERS ConnectException 5124ms 0
+x.com  HEADERS SocketTimeoutException 5144ms 0
+rutracker.org  HEADERS ConnectException 10114ms 0
+soundcloud.com  HEADERS SocketTimeoutException 20052ms 0
+discord.com  HEADERS SocketTimeoutException 24969ms 0
+DONE

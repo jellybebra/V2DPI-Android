@@ -1,0 +1,10 @@
+<resources>
+    <style name="Theme.V2DPI" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/backdrop</item>
+        <item name="android:windowLightStatusBar">@bool/light_icons_background</item>
+        <item name="android:windowLightNavigationBar">@bool/light_icons_background</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#171717</item>
+        <item name="android:windowSplashScreenBackground">@color/backdrop</item>
+    </style>
+</resources>

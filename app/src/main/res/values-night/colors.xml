@@ -1,0 +1,4 @@
+<resources>
+    <color name="backdrop">#101010</color>
+    <bool name="light_icons_background">false</bool>
+</resources>

@@ -1,0 +1,5 @@
+<resources>
+    <color name="launcher">#171717</color>
+    <color name="backdrop">#FDFDFD</color>
+    <bool name="light_icons_background">true</bool>
+</resources>

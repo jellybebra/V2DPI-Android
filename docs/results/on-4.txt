@@ -1,0 +1,10 @@
+VPN=true
+m.youtube.com 200 729ms 369346 HTML_EOF m.youtube.com
+github.com 200 754ms 532173 HTML_EOF github.com
+x.com 200 898ms 30034 HTML_EOF x.com
+soundcloud.com 307->200 1033ms 56831 HTML_EOF m.soundcloud.com
+rutracker.org 301->200 1116ms 97596 HTML_EOF rutracker.org
+www.youtube.com 302->200 1248ms 369642 HTML_EOF m.youtube.com
+facebook.com 301->400 no-html
+discord.com 200 BODY SocketTimeoutException 5474ms 80167
+DONE

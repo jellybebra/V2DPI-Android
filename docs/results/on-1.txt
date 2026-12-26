@@ -1,0 +1,10 @@
+VPN=true
+discord.com 200 433ms 164192 HTML_EOF discord.com
+x.com 200 631ms 30034 HTML_EOF x.com
+m.youtube.com 200 671ms 369954 HTML_EOF m.youtube.com
+github.com 200 1052ms 532177 HTML_EOF github.com
+soundcloud.com 307->200 1152ms 56833 HTML_EOF m.soundcloud.com
+www.youtube.com 302->200 1200ms 370212 HTML_EOF m.youtube.com
+rutracker.org 301->200 1172ms 97596 HTML_EOF rutracker.org
+facebook.com 301->400 no-html
+DONE

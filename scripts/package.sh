@@ -1,0 +1,19 @@
+#!/bin/sh
+# Use a private, persistent signing identity outside the project. Never commit it.
+set -eu
+cd "$(dirname "$0")/.."
+tools="${ANDROID_HOME:?Set ANDROID_HOME}/build-tools/36.0.0"
+identity="${V2DPI_SIGNING_DIR:-$HOME/.local/share/V2DPI-Android}"
+output="${1:-app/build/outputs/apk/release/V2DPI-Android-arm64.apk}"
+if [ ! -r "$identity/release.p12" ] || [ ! -r "$identity/password" ]; then
+    echo "Missing signing key in $identity. See README.md." >&2
+    exit 1
+fi
+./gradlew :app:assembleRelease
+unsigned=app/build/outputs/apk/release/app-release-unsigned.apk
+"$tools/zipalign" -c -P 16 4 "$unsigned"
+"$tools/apksigner" sign --ks "$identity/release.p12" --ks-key-alias v2dpi-android \
+    --ks-pass "file:$identity/password" --v4-signing-enabled false --out "$output" "$unsigned"
+"$tools/apksigner" verify --verbose "$output"
+"$tools/zipalign" -c -P 16 4 "$output"
+echo "$output"

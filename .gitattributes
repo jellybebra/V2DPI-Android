@@ -1,0 +1,10 @@
+* text=auto
+gradlew text eol=lf
+gradlew.bat text eol=crlf
+*.sh text eol=lf
+*.jar binary
+*.png binary
+*.ttf binary
+# Preserve the original spacing of the bundled Inter license.
+licenses/Inter-OFL.txt whitespace=-blank-at-eol
+app/src/main/assets/legal/Inter-OFL.txt whitespace=-blank-at-eol
