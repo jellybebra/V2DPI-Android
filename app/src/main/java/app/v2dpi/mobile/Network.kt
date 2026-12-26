@@ -109,10 +109,6 @@ fun networkOptions(profile: Profile, catalog: Catalog): String {
             choose("abs.twimg.com", listOf("1.1.1.0/24", "208.67.222.0/24", "0.0.0.0/0"),
                 listOf("199.232.0.0/16", "151.101.0.0/16"))
         }
-        if ("linkedin" in active) {
-            choose("www.linkedin.com", listOf("8.8.4.0/24", "94.140.14.0/24", "208.67.222.0/24", "4.2.2.0/24"),
-                listOf("130.211.32.14/32", "151.101.0.0/16"))
-        }
         if ("soundcloud" in active)
             regional("domain", listOf("m.soundcloud.com"), "9.9.9.0/24", "soundcloud")
         val meta = services.filter { it.id == "facebook" || it.id == "instagram" }.flatMap { it.domains }
@@ -130,6 +126,15 @@ fun networkOptions(profile: Profile, catalog: Catalog): String {
             val services = groups[route].orEmpty()
             if (route == Route.DPI) {
                 tuneSites(services)
+                // The normal service domain also serves www with its original
+                // certificate. Only use it for the two endpoints that stalled.
+                if (services.any { it.id == "linkedin" }) {
+                    rules.put(obj("type" to "logical", "mode" to "and", "rules" to listOf(
+                        obj("domain" to listOf("www.linkedin.com"), "network" to "tcp",
+                            "port" to 443, "protocol" to "tls"),
+                        obj("ip_cidr" to listOf("104.18.41.41/32", "172.64.146.215/32")),
+                    ), "action" to "route", "outbound" to "dpi", "override_address" to "linkedin.com"))
+                }
                 if (services.any { it.id == "telegram" && it.networks.isNotEmpty() }) {
                     rules.put(obj("domain" to listOf("telegram.org", "t.me", "core.telegram.org"),
                         "network" to "tcp", "port" to 443, "action" to "route", "outbound" to "telegram-ws"))

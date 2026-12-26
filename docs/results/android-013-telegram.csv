@@ -1,0 +1,7 @@
+android,round,launch,window_s,tls_connections,first_rx_ms,first_16KiB_ms,first_128KiB_ms,max_wire_rx_bytes,total_wire_rx_bytes
+15,1,fresh,26,9,798,8621,8816,297142,366469
+15,2,fresh,20,8,561,8513,8747,296912,358168
+16,1,fresh,26,9,1193,9640,9877,296728,354631
+16,2,fresh,20,8,437,8526,8774,296819,358075
+17,1,fresh,26,6,1032,4513,4757,586676,633508
+17,2,fresh,20,8,510,9151,9369,296765,356680

@@ -25,7 +25,59 @@ class ProfileTest {
         assertEquals(Route.DPI, p.route(catalog.byId.getValue("youtube")))
         assertEquals(Route.DIRECT, p.route(catalog.byId.getValue("steam")))
         assertEquals("doh", config.getJSONObject("dns").getString("final"))
-        assertFalse(config.toString().contains("override_address"))
+        assertFalse(config.getJSONObject("dns").toString().contains("override_address"))
+        assertFalse(outbounds.toString().contains("override_address"))
+    }
+
+    @Test fun onlyLinkedInWwwCanUseTheFirstPartyAlternate() {
+        fun rules(p: Profile): List<JSONObject> {
+            val a = JSONObject(networkOptions(p, catalog)).getJSONObject("route").getJSONArray("rules")
+            return (0 until a.length()).map(a::getJSONObject)
+        }
+        val host = "www.linkedin.com"
+        for (resolver in Resolver.entries) {
+            val p = Profile(resolver = resolver)
+            val rule = rules(p).single { it.has("override_address") }
+            assertEquals("linkedin.com", rule.getString("override_address"))
+            assertEquals("and", rule.getString("mode"))
+            assertEquals("logical", rule.getString("type"))
+            assertEquals("route", rule.getString("action"))
+            assertEquals("dpi", rule.getString("outbound"))
+            val checks = rule.getJSONArray("rules")
+            assertEquals(2, checks.length())
+            val target = checks.getJSONObject(0)
+            assertEquals(1, target.getJSONArray("domain").length())
+            assertEquals(host, target.getJSONArray("domain").getString(0))
+            assertEquals("tls", target.getString("protocol"))
+            assertEquals("tcp", target.getString("network"))
+            assertEquals(443, target.getInt("port"))
+            val ips = checks.getJSONObject(1).getJSONArray("ip_cidr")
+            assertEquals(setOf("104.18.41.41/32", "172.64.146.215/32"), (0 until ips.length()).map(ips::getString).toSet())
+            val dns = JSONObject(networkOptions(p, catalog)).getJSONObject("dns")
+            assertFalse(dns.toString().contains(host))
+        }
+        val custom = Profile(preset = Preset.CUSTOM, server = parseServer(reality))
+        for (route in Route.entries) {
+            val expected = when (route) {
+                Route.DIRECT -> "direct"
+                Route.VLESS -> "vless"
+                Route.DPI -> "dpi"
+            }
+            for (name in listOf(host, "linkedin.com")) {
+                val list = rules(custom.copy(custom = mapOf(name to route)))
+                val index = list.indexOfFirst { it.has("domain_suffix") && it.toString().contains(name) &&
+                    it.optString("action") == "route" }
+                assertTrue(index >= 0)
+                assertEquals(expected, list[index].getString("outbound"))
+                val alternate = list.indexOfFirst { it.has("override_address") }
+                assertTrue(alternate == -1 || index < alternate)
+            }
+            if (route != Route.DPI) {
+                val p = custom.copy(routes = mapOf("linkedin" to route))
+                assertFalse(rules(p).any { it.has("override_address") })
+            }
+        }
+        assertFalse(rules(custom.copy(preset = Preset.FULL)).any { it.has("override_address") })
     }
 
     @Test fun telegramAppRouteAndSharedHostsHonorUserSettings() {
