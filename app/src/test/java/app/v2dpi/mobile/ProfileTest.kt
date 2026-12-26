@@ -11,6 +11,7 @@ class ProfileTest {
     private val id = "13ee6fb2-17b6-49fe-89a8-07a5f088002f"
     private val base = "vless://$id@vpn.example.org:443?security="
     private val key = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32) { (it + 1).toByte() })
+    private val ech = Base64.getEncoder().encodeToString(byteArrayOf(0, 6, -2, 13, 0, 2, 1, 2))
     private val reality = base + "reality&flow=xtls-rprx-vision&sni=front.example.org&fp=chrome&pbk=$key&sid=aabbccdd#Test%20VPN"
 
     @Test fun noServerNeeded() {
@@ -23,10 +24,28 @@ class ProfileTest {
         assertTrue(config.getJSONObject("log").getBoolean("disabled"))
         assertEquals("direct", config.getJSONObject("route").getString("final"))
         assertEquals(Route.DPI, p.route(catalog.byId.getValue("youtube")))
-        assertEquals(Route.DIRECT, p.route(catalog.byId.getValue("steam")))
+        assertEquals(Route.DPI, p.route(catalog.byId.getValue("steam")))
         assertEquals("doh", config.getJSONObject("dns").getString("final"))
         assertFalse(config.getJSONObject("dns").toString().contains("override_address"))
         assertFalse(outbounds.toString().contains("override_address"))
+    }
+
+    @Test fun onlyTheStorefrontUsesSteamPacing() {
+        val store = "store.steampowered.com"
+        val p = Profile(preset = Preset.CUSTOM, server = parseServer(reality))
+        fun rules(profile: Profile) = JSONObject(networkOptions(profile, catalog)).getJSONObject("route")
+            .getJSONArray("rules").let { rs -> (0 until rs.length()).map(rs::getJSONObject) }
+        val defaults = rules(p)
+        assertTrue(defaults.any { it.optString("outbound") == "dpi" && it.optJSONArray("domain")?.optString(0) == store })
+        assertFalse(defaults.any { it.toString().contains("steamcontent.com") })
+        for (route in listOf(Route.VLESS, Route.DIRECT)) {
+            val changed = rules(p.copy(routes = mapOf("steam" to route)))
+            assertFalse(changed.any { it.toString().contains(store) })
+            assertEquals(route == Route.VLESS, changed.any {
+                it.optString("outbound") == "vless" && it.toString().contains("steamcontent.com") })
+        }
+        val manual = rules(p.copy(custom = mapOf(store to Route.DIRECT)))
+        assertEquals("direct", manual.first { it.toString().contains(store) }.getString("outbound"))
     }
 
     @Test fun onlyLinkedInWwwCanUseTheFirstPartyAlternate() {
@@ -192,6 +211,28 @@ class ProfileTest {
         assertEquals("REALITY", parseServer(reality.replace("#", "&spx=%2F#")).security)
     }
 
+    @Test fun desktopVisionAndEmbeddedEch() {
+        val link = reality.replace("xtls-rprx-vision", "xtls-rprx-vision-udp443")
+            .replace("#", "&type=raw&spx=%2Fpath-a%2Fmore#")
+        val server = parseServer(link)
+        val out = server.outbound()
+        assertEquals("xtls-rprx-vision-udp443", out.getString("flow"))
+        assertEquals("/path-a/more", out.getString("spider_x"))
+        assertFalse(out.getJSONObject("tls").optBoolean("insecure"))
+        assertEquals(link, Profile.decode(Profile(server = server).encode()).server!!.link)
+        assertTrue(ech.contains('+'))
+        for (encoded in listOf(ech, ech.replace("+", "%2B"), ech.trimEnd('='))) {
+            val tls = parseServer(base + "tls&ech=" + encoded + "&fp=firefox").outbound()
+            assertEquals(ech, tls.getString("ech_config_list"))
+            assertFalse(tls.getJSONObject("tls").optBoolean("insecure"))
+        }
+        for (bad in listOf(base + "tls&spx=%2Ftest", base + "tls&ech=https%3A%2F%2Fexample.org",
+            reality.replace("#", "&ech=$ech#"), reality.replace("#", "&spx=%2F%2Fother#"),
+            reality.replace("#", "&spx=bad#"), reality.replace("#", "&spx=%2Fa%3Ftest#"))) {
+            assertTrue(runCatching { parseServer(bad) }.exceptionOrNull() is LinkError)
+        }
+    }
+
     @Test fun noInsecureFallbackOrSecretInErrors() {
         val wrong = listOf("http://x", base + "none", base + "tls&allowInsecure=1",
             base + "tls&insecure=true", base + "tls&type=grpc", base + "tls&flow=wrong",
@@ -200,7 +241,7 @@ class ProfileTest {
             reality.replace("aabbccdd", "xyz"), base.replace(id, "bad") + "tls",
             base.replace("443", "65536") + "tls", base + "tls&pinsha256=abc",
             base + "tls&verify=false", base + "tls&alpn=h3", base + "tls&alpn=h2,h2",
-            base + "tls&ech=unsupported", reality.replace("#", "&alpn=h2#"))
+            base + "tls&ech=unsupported", base + "tls&ech=AAQ+DQAA", reality.replace("#", "&alpn=h2#"))
         for (invalid in wrong) {
             val result = runCatching { parseServer(invalid) }
             val error = result.exceptionOrNull()
@@ -213,20 +254,21 @@ class ProfileTest {
     @Test fun desktopForeignExitsAreIsolatedFromSharedGoogleAndLocalServices() {
         val noServer = Profile()
         val withServer = noServer.copy(server = parseServer(reality))
-        val privateSites = setOf("openai", "claude", "gemini", "notion", "grok")
+        val privateSites = setOf("openai", "claude", "gemini", "notion", "grok", "patreon", "medium")
         assertFalse(noServer.usesServer())
         assertTrue(withServer.usesServer())
         assertEquals(20, catalog.services.size)
         assertEquals(privateSites, catalog.services.filter { it.default == Route.VLESS }.map { it.id }.toSet())
         for (id in listOf("youtube", "telegram", "twitter", "discord", "instagram", "facebook", "rutracker",
-            "patreon", "medium", "vercel", "linkedin", "soundcloud")) {
+            "vercel", "linkedin", "soundcloud")) {
             for (p in listOf(noServer, withServer))
                 assertEquals(Route.DPI, p.route(catalog.byId.getValue(id)))
         }
 
         val suffix = setOf("openai.com", "chatgpt.com", "chatgpt.site", "oaistatic.com", "oaiusercontent.com",
             "cdn.openaimerge.com", "claude.ai", "anthropic.com", "grok.com", "grokusercontent.com", "x.ai",
-            "notion.com", "notion.so", "notion.site", "notionusercontent.com", "notion-static.com")
+            "notion.com", "notion.so", "notion.site", "notionusercontent.com", "notion-static.com",
+            "patreon.com", "patreonusercontent.com", "medium.com", "mediumcdn.com")
         val exact = setOf("daily-cloudcode-pa.googleapis.com", "cloudcode-pa.googleapis.com", "aicode.googleapis.com",
             "generativelanguage.googleapis.com", "gemini.google.com", "geminiweb-pa.clients.google.com",
             "geminiweb-pa.clients6.google.com", "gemini.gstatic.com", "ai.studio", "aistudio.google.com",
@@ -337,7 +379,11 @@ class ProfileTest {
             if (rule.optString("action") == "reject") {
                 assertEquals(443, rule.getInt("port"))
                 assertEquals("udp", rule.getString("network"))
-                assertTrue(rule.has("domain_suffix"))
+                if (rule.has("domain")) {
+                    val exact = rule.getJSONArray("domain")
+                    assertEquals(1, exact.length())
+                    assertEquals("store.steampowered.com", exact.getString(0))
+                } else assertTrue(rule.has("domain_suffix"))
             }
             if (rule.toString().contains("youtube.com")) {
                 assertEquals("vless", rule.optString("outbound"))
@@ -434,7 +480,9 @@ class ProfileTest {
             Profile(preset = Preset.CUSTOM, custom = (1..100).associate { "host$it.example.com" to Route.DPI }),
             Profile(server = server),
             Profile(preset = Preset.CUSTOM, routes = mapOf("telegram" to Route.VLESS),
-                custom = mapOf("example.net" to Route.VLESS, "chatgpt.com" to Route.DIRECT)))
+                custom = mapOf("example.net" to Route.VLESS, "chatgpt.com" to Route.DIRECT)),
+            Profile(server = parseServer(base + "tls&ech=$ech&fp=firefox&flow=xtls-rprx-vision-udp443")),
+            Profile(server = parseServer(reality.replace("#", "&spx=%2Fprobe#"))))
         for ((i, profile) in cases.withIndex()) File(dir, "$i.json").writeText(networkOptions(profile, catalog))
     }
 }

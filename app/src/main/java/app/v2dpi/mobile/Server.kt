@@ -20,6 +20,8 @@ class Server internal constructor(
     private val alpn: List<String>,
     private val publicKey: String?,
     private val shortId: String,
+    private val spiderPath: String,
+    private val echConfig: String,
 ) {
     fun outbound(): JSONObject = JSONObject().apply {
         put("type", "vless")
@@ -28,6 +30,8 @@ class Server internal constructor(
         put("server_port", port)
         put("uuid", uuid)
         if (flow.isNotEmpty()) put("flow", flow)
+        if (spiderPath.isNotEmpty()) put("spider_x", spiderPath)
+        if (echConfig.isNotEmpty()) put("ech_config_list", echConfig)
         put("tls", JSONObject().apply {
             put("enabled", true)
             put("server_name", serverName)
@@ -71,7 +75,8 @@ private fun parse(link: String): Server {
     val uuid = requireNotNull(uri.userInfo)
     require(uuid.matches(Regex("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")))
 
-    fun decode(s: String) = URLDecoder.decode(s, "UTF-8")
+    // VLESS is a URI, not a form. A literal plus can be part of Base64.
+    fun decode(s: String) = URLDecoder.decode(s.replace("+", "%2B"), "UTF-8")
     val q = mutableMapOf<String, String>()
     for (part in uri.rawQuery.orEmpty().split('&').filter { it.isNotBlank() }) {
         val key = decode(part.substringBefore('=')).lowercase()
@@ -79,7 +84,7 @@ private fun parse(link: String): Server {
         require(q.put(key, value) == null && value.none { it.isISOControl() })
     }
     val allowed = setOf("type", "headertype", "encryption", "security", "pbk", "sid", "fp",
-        "flow", "sni", "alpn", "spx", "allowinsecure", "insecure", "skipcertverify")
+        "flow", "sni", "alpn", "spx", "ech", "allowinsecure", "insecure", "skipcertverify")
     if (q.keys.any { it !in allowed })
         throw LinkError("В ссылке есть неподдерживаемые параметры")
     if (q["type"].orEmpty().lowercase() !in setOf("", "raw", "tcp") ||
@@ -91,12 +96,23 @@ private fun parse(link: String): Server {
     val security = q["security"].orEmpty().lowercase()
     if (security != "tls" && security != "reality") throw LinkError("Поддерживаются TLS и REALITY")
     val alpn = q["alpn"]?.takeIf(String::isNotEmpty)?.split(',').orEmpty()
+    val path = q["spx"].orEmpty()
+    var ech = q["ech"].orEmpty()
+    if (ech.isNotEmpty()) {
+        val bytes = runCatching { Base64.getDecoder().decode(ech) }.getOrNull()
+        if (security != "tls" || bytes == null || bytes.size !in 7..3072 ||
+            (bytes[0].toInt() and 255) * 256 + (bytes[1].toInt() and 255) != bytes.size - 2)
+            throw LinkError("Проверьте встроенную конфигурацию ECH")
+        // The JVM also accepts unpadded input. Xray requires padded Base64.
+        ech = Base64.getEncoder().encodeToString(bytes)
+    }
     if (alpn.distinct() != alpn || alpn.any { it !in setOf("h2", "http/1.1") } ||
         security == "reality" && alpn.isNotEmpty() ||
-        !q["spx"].isNullOrEmpty() && (security != "reality" || q["spx"] != "/"))
+        path.isNotEmpty() && (security != "reality" || !path.matches(Regex("/[a-zA-Z0-9._~/-]*")) ||
+            path.startsWith("//")))
         throw LinkError("В ссылке есть неподдерживаемые параметры TLS")
     val flow = q["flow"].orEmpty()
-    if (flow !in setOf("", "xtls-rprx-vision")) throw LinkError("Поддерживается стандартный VLESS или Vision")
+    if (flow !in setOf("", "xtls-rprx-vision", "xtls-rprx-vision-udp443")) throw LinkError("Поддерживается стандартный VLESS или Vision")
     val sni = domain(q["sni"].orEmpty().ifEmpty { host })
         ?: throw LinkError("Укажите имя сервера в параметре sni")
     val fingerprint = q["fp"]?.takeIf { it.isNotEmpty() } ?: if (security == "reality") "chrome" else null
@@ -113,5 +129,5 @@ private fun parse(link: String): Server {
     val name = uri.rawFragment?.let(::decode)?.replace(Regex("[\\p{Cc}\\p{Cf}]"), "")?.trim()
         ?.takeIf { it.isNotBlank() && !it.contains("://") }?.take(48) ?: host
     return Server(link, name, security.uppercase(), host, uri.port, uuid, sni, flow,
-        fingerprint, alpn, pbk.takeIf { security == "reality" }, sid)
+        fingerprint, alpn, pbk.takeIf { security == "reality" }, sid, path, ech)
 }

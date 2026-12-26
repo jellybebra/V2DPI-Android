@@ -33,7 +33,7 @@ func build(raw []byte, p *platform, signals *serverSignal) (*box.Box, error) {
 	direct.RegisterOutbound(out)
 	outbound.Register[option.DirectOutboundOptions](out, "mobile", newMobile)
 	outbound.Register[option.DirectOutboundOptions](out, "telegram-ws", newTelegram)
-	outbound.Register[option.VLESSOutboundOptions](out, "vless", signals.create)
+	outbound.Register[serverOptions](out, "vless", signals.create)
 	dnsRegistry := dns.NewTransportRegistry()
 	transport.RegisterUDP(dnsRegistry)
 	transport.RegisterHTTPS(dnsRegistry)

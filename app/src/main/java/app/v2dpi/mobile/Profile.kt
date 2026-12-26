@@ -35,9 +35,9 @@ data class Service(
 
 class Catalog(json: String) {
     companion object {
-        // V2DPI revision 31, Routes::default() and foreign_rules().
+        // V2DPI revision 32, Routes::default() and foreign_rules().
         // Keep ordinary Google sign-in, Play, YouTube and Telegram separate.
-        val foreign = setOf("openai", "claude", "gemini", "grok", "notion")
+        val foreign = setOf("openai", "claude", "gemini", "grok", "notion", "patreon", "medium")
     }
     private val source = JSONObject(json)
     private fun service(id: String, title: String, enabled: Boolean = false,
@@ -65,12 +65,12 @@ class Catalog(json: String) {
         service("linkedin", "LinkedIn", true, directInDpi = listOf("static.licdn.com")),
         service("soundcloud", "SoundCloud", true, directInDpi = listOf("m.soundcloud.com")),
         service("rutracker", "RuTracker", true),
-        service("medium", "Medium", true),
-        service("patreon", "Patreon", true),
+        service("medium", "Medium"),
+        service("patreon", "Patreon"),
         service("twitch", "Twitch"),
-        service("steam", "Steam"),
+        service("steam", "Steam", true),
         service("pinterest", "Pinterest"),
-        service("vercel", "Vercel", true, directInDpi = listOf("vercel.com"))
+        service("vercel", "Vercel", true)
     )
     val byId = services.associateBy { it.id }
 }

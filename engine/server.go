@@ -10,7 +10,6 @@ import (
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/log"
-	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing-box/protocol/vless"
 	M "github.com/sagernet/sing/common/metadata"
 )
@@ -57,7 +56,12 @@ type observedVLESS struct {
 	signal *serverSignal
 }
 
-func (s *serverSignal) create(ctx context.Context, r adapter.Router, l log.ContextLogger, tag string, o option.VLESSOutboundOptions) (adapter.Outbound, error) {
+func (s *serverSignal) create(ctx context.Context, r adapter.Router, l log.ContextLogger, tag string, settings serverOptions) (adapter.Outbound, error) {
+	o := settings.VLESSOutboundOptions
+	if settings.ECH != "" || settings.SpiderX != "" || o.Flow == "xtls-rprx-vision-udp443" ||
+		(o.TLS != nil && o.TLS.Reality != nil && o.TLS.Reality.Enabled) {
+		return newDesktopVLESS(ctx, tag, settings, s)
+	}
 	ob, err := vless.NewOutbound(ctx, r, l, tag, o)
 	if err != nil {
 		return nil, err

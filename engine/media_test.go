@@ -230,3 +230,31 @@ func TestPrimaryTimeouts(t *testing.T) {
 		time.Sleep(retryWindow)
 	})
 }
+
+func TestPrimaryLateFirstReplyKeepsStreamOpen(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		local, peer := net.Pipe()
+		defer peer.Close()
+		var slot retrySlot
+		c := &recordConn{Conn: local, ready: true, retries: &slot}
+		defer c.Close()
+		c.startWatch(true)
+		reply := func() {
+			go func() { _, _ = peer.Write([]byte("reply")) }()
+			if _, err := io.ReadFull(c, make([]byte, 5)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		reply()
+		c.demand(requestBytes)
+		// 0.1.4 closed this socket at 470 ms, before the edge started sending.
+		time.Sleep(1658 * time.Millisecond)
+		reply()
+		time.Sleep(3 * time.Second)
+		synctest.Wait()
+		if slot.take(c.RemoteAddr().String()) {
+			t.Fatal("healthy connection marked as failed")
+		}
+		reply()
+	})
+}

@@ -5,6 +5,8 @@ gradlew.bat text eol=crlf
 *.jar binary
 *.png binary
 *.ttf binary
-# Preserve the original spacing of the bundled Inter license.
+# Preserve the original spacing of the bundled license texts.
 licenses/Inter-OFL.txt whitespace=-blank-at-eol
 app/src/main/assets/legal/Inter-OFL.txt whitespace=-blank-at-eol
+licenses/Xray-core.txt whitespace=-blank-at-eol
+app/src/main/assets/legal/Xray-core.txt whitespace=-blank-at-eol

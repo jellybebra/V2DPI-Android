@@ -160,7 +160,11 @@ fun networkOptions(profile: Profile, catalog: Catalog): String {
                         "port" to 443, "action" to "reject", "no_drop" to true))
                 }
             }
-            val (exact, suffix) = services.partition { it.exact }
+            // Only the storefront needs different TCP pacing. Game downloads,
+            // Steam clients and WebSocket traffic keep the normal direct route.
+            val storefront = services.firstOrNull { it.id == "steam" && route == Route.DPI }
+            if (storefront != null) addSites(route, listOf("store.steampowered.com"), exact = true)
+            val (exact, suffix) = services.filterNot { it == storefront }.partition { it.exact }
             addSites(route, exact.flatMap { it.domains }.distinct(), exact = true)
             addSites(route, suffix.flatMap { it.domains }.distinct())
             if (route == Route.DPI) {

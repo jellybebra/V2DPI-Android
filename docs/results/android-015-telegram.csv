@@ -1,0 +1,11 @@
+android,server_saved,launch,nominal_window_s,tls_connections,closed_streams,total_tx_bytes,total_rx_bytes,largest_rx_bytes
+15,no,fresh,23,6,6,31751,268978,229014
+15,no,restart,12,4,4,12624,30175,8726
+15,yes,fresh,23,7,7,40602,284518,231146
+15,yes,restart,12,4,4,10906,29114,8726
+16,no,fresh,23,8,8,43489,291090,231204
+16,no,restart,12,4,4,11430,29114,8726
+16,yes,fresh,23,8,8,43208,291410,231378
+16,yes,restart,12,4,4,11178,29114,8726
+17,no,fresh,23,8,8,41106,291190,231275
+17,no,restart,12,4,4,11362,29114,8726

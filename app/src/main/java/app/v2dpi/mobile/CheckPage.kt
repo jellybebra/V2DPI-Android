@@ -162,12 +162,13 @@ fun Notices(back: () -> Unit) {
     val p = paint
     val context = LocalContext.current
     val notices = mapOf("V2DPI Android" to "GPL.txt", "V2DPI" to "V2DPI-MIT.txt", "sing-box" to "sing-box.txt",
-        "Inter" to "Inter-OFL.txt", "Simple Icons" to "SimpleIcons.md")
+        "Xray-core" to "Xray-core.txt", "Inter" to "Inter-OFL.txt", "Simple Icons" to "SimpleIcons.md")
     var entry by rememberSaveable { mutableStateOf("") }
     if (entry.isNotEmpty()) {
         BackHandler { entry = "" }
         val text = remember(entry) {
             context.assets.open("legal/" + notices.getValue(entry)).bufferedReader().use { it.readText() }
+                .replace(Regex("(?m)^[=-]{3,}$"), "")
                 .split("\n\n").joinToString("\n\n") { paragraph ->
                     paragraph.trim().replace(Regex("^#+ +"), "").replace(Regex("\n[ ]*"), " ")
                 }

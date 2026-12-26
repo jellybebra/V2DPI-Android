@@ -32,6 +32,15 @@ func TestSitePacingAndContent(t *testing.T) {
 		{"m.facebook.com", false, site, []int{1, 2, 6, 1240}},
 		{"www.linkedin.com", false, site, []int{1, 2, 6, 1240}},
 		{"x.com", false, xSite, []int{1240}},
+		{"vercel.com", false, pacedSite, []int{1240}},
+		{"vercel.com", true, regular, nil},
+		{"store.steampowered.com", false, pacedSite, []int{1240}},
+		{"store.steampowered.com", true, regular, nil},
+		{"cdn.steampowered.com", false, regular, nil},
+		{"store.steampowered.com.example.org", false, regular, nil},
+		{"cdn.vercel.com", false, regular, nil},
+		{"vercel.app", false, regular, nil},
+		{"vercel.com.example.org", false, regular, nil},
 		{"x.com", true, short, []int{1, 2, 6}},
 		{"www.instagram.com", true, short, []int{1, 2, 6}},
 		{"www.instagram.com.example.org", false, regular, nil},
@@ -56,6 +65,9 @@ func TestSitePacingAndContent(t *testing.T) {
 				t.Fatalf("wrong pacing %v", output.ends)
 			}
 			wire := output.wire.Bytes()
+			if (tc.host == "vercel.com" || tc.host == "store.steampowered.com") && !bytes.Equal(wire[:len(hello)], hello) {
+				t.Fatal("paced record changed")
+			}
 			var payload []byte
 			for len(wire) >= 5 && wire[0] == 22 {
 				n := int(binary.BigEndian.Uint16(wire[3:5]))

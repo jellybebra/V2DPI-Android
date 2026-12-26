@@ -40,6 +40,7 @@ fun Choice(label: String, hint: String, chosen: Boolean, glyph: Glyph? = null,
 fun RouteChoices(selected: Route, hasServer: Boolean, service: Service? = null, change: (Route) -> Unit) {
     val hint = when {
         service?.id == "linkedin" -> "Для www — резервный узел linkedin.com. Файлы static.licdn.com идут напрямую."
+        service?.id == "steam" -> "Только магазин. Игры и загрузки идут напрямую."
         service?.id == "telegram" -> "MTProto для DC2 и DC4. Остальные подключения напрямую."
         service != null && service.directInDpi.isNotEmpty() ->
             "Напрямую для " + service.directInDpi.joinToString()

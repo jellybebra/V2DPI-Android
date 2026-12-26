@@ -57,6 +57,7 @@ const (
 	shortDelay   = 22 * time.Millisecond
 	siteChunk    = 1240
 	xSitePause   = 3 * time.Millisecond
+	pacedPause   = 4 * time.Millisecond
 )
 
 type pattern uint8
@@ -66,6 +67,7 @@ const (
 	short
 	site
 	xSite
+	pacedSite
 	media
 	primaryMedia
 )
@@ -109,6 +111,14 @@ func frameHello(data []byte) (wire []byte, mode pattern, incomplete bool) {
 	}
 	labels := strings.Split(strings.TrimSuffix(name.ServerName, "."), ".")
 	if len(labels) < 2 {
+		return data, regular, false
+	}
+	// Keep the TLS record intact on these two exact hosts. A long WebView hello
+	// needs just a TCP write boundary. Short hellos already work as sent.
+	if strings.EqualFold(name.ServerName, "vercel.com") || strings.EqualFold(name.ServerName, "store.steampowered.com") {
+		if end >= largeHello {
+			return data, pacedSite, false
+		}
 		return data, regular, false
 	}
 	pos := name.Index
@@ -219,11 +229,15 @@ func (c *recordConn) Write(data []byte) (int, error) {
 	}
 	// Short Android/Conscrypt hellos fit in one TCP segment. Only the initial
 	// handshake on selected sites incurs this delay, never subsequent data.
-	if mode == xSite {
+	if mode == xSite || mode == pacedSite {
 		if err := send(c.Conn, wire[:siteChunk]); err != nil {
 			return 0, err
 		}
-		time.Sleep(xSitePause)
+		if mode == pacedSite {
+			time.Sleep(pacedPause)
+		} else {
+			time.Sleep(xSitePause)
+		}
 		wire = wire[siteChunk:]
 	}
 	if mode == short || mode == site {

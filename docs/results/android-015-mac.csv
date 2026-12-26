@@ -1,0 +1,17 @@
+round,site,status,error,document,visible_characters,images,ttfb_ms
+1,rutracker.org,0,Timeout,no-page,0,0,0
+1,rutracker.net,200,,content,12278,157,794
+1,discord.com,200,,content,2120,66,223
+1,store.steampowered.com,200,,empty,0,0,533
+1,medium.com,403,,challenge,687,0,170
+1,www.patreon.com,403,,denied,414,0,171
+1,t.me,200,,content,1893,2,3767
+1,vercel.com,200,,content,677,10,399
+2,rutracker.org,0,Timeout,no-page,0,0,0
+2,rutracker.net,200,,content,12278,157,650
+2,discord.com,200,,content,2120,66,215
+2,store.steampowered.com,200,,content,1818,131,701
+3,rutracker.org,0,Timeout,no-page,0,0,0
+3,rutracker.net,200,,content,12278,157,615
+3,store.steampowered.com,200,,content,14886,169,487
+3,discord.com,200,,content,2120,66,217

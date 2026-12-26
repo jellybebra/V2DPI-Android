@@ -10,7 +10,7 @@ import (
 // interval between requests. The player controls all retries and quality.
 const (
 	helloWait       = 950 * time.Millisecond
-	firstWait       = 470 * time.Millisecond
+	firstWait       = 2400 * time.Millisecond
 	retryWait       = 1350 * time.Millisecond
 	remoteWait      = 1700 * time.Millisecond
 	reuseWait       = 2300 * time.Millisecond
@@ -22,7 +22,8 @@ const (
 	startupBytes      = 16 << 10
 )
 
-// Give one immediate retry to the same edge a longer response window.
+// A healthy first response can take more than a second on both local
+// edges. Keep the existing shorter bound for one retry to a silent edge.
 // Only one endpoint is held per outbound. It expires even if the player
 // does not reconnect. No URL, activity log or per-video state.
 type retrySlot struct {
