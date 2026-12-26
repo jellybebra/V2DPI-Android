@@ -1,0 +1,232 @@
+package main
+
+import (
+	"bytes"
+	"crypto/tls"
+	"encoding/binary"
+	"io"
+	"net"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+)
+
+const mediaHost = "rr1---sn-example-xyz.googlevideo.com"
+
+func firstHello(t *testing.T, name string, compact bool) []byte {
+	t.Helper()
+	cfg := &tls.Config{ServerName: name, NextProtos: []string{"h2", "http/1.1"}}
+	if compact {
+		cfg.CurvePreferences = []tls.CurveID{tls.X25519}
+	}
+	dst := &capture{}
+	_ = tls.Client(dst, cfg).Handshake()
+	b := dst.buf.Bytes()
+	if len(b) < 6 || int(binary.BigEndian.Uint16(b[3:5])) != len(b)-5 {
+		t.Fatal("missing client hello")
+	}
+	return b
+}
+
+func TestMediaScope(t *testing.T) {
+	for _, host := range []string{mediaHost, "r12---sn-test.googlevideo.com", strings.ToUpper(mediaHost) + "."} {
+		if !mediaName.MatchString(host) {
+			t.Errorf("missed %s", host)
+		}
+	}
+	for _, host := range []string{
+		"redirector.googlevideo.com", "googlevideo.com", "rr---sn-example.googlevideo.com",
+		mediaHost + ".example.org", "rr1---sn-example.googlevideo.com.foo",
+		"x." + mediaHost, "rr1---sn-a.b.googlevideo.com", "rr1---sn-#abc.googlevideo.com",
+		"rr1---sn-.googlevideo.com", "rr1---sn-example-.googlevideo.com", "youtubei.googleapis.com",
+	} {
+		if mediaName.MatchString(host) {
+			t.Errorf("unexpected media match for %s", host)
+		}
+	}
+	for _, test := range []struct {
+		host     string
+		compact  bool
+		expected pattern
+	}{
+		{mediaHost, false, media}, {mediaHost, true, media},
+		{"rr8---sn-8ph2xajvh-3ggl.googlevideo.com", false, primaryMedia},
+		{"RR1---sn-8ph2xajvh-3ggs.googlevideo.com.", true, primaryMedia},
+		{"rr1---sn-8ph2xajvh-3gglx.googlevideo.com", false, media}, {"redirector.googlevideo.com", false, regular},
+		{mediaHost + ".example.org", false, regular}, {"www.youtube.com", true, short},
+	} {
+		b := firstHello(t, test.host, test.compact)
+		_, mode, more := frameHello(b)
+		if more || mode != test.expected {
+			t.Fatalf("%s, short %v: mode %d, more %v", test.host, test.compact, mode, more)
+		}
+	}
+}
+
+func TestMediaPreservesHandshakeAcrossWrites(t *testing.T) {
+	for _, compact := range []bool{false, true} {
+		title, step := "full", nextMediaRecord
+		if compact {
+			title, step = "compact", compactRecord
+		}
+		t.Run(title, func(t *testing.T) {
+			b := firstHello(t, mediaHost, compact)
+			for i := 1; i < len(b); i++ {
+				if _, _, more := frameHello(b[:i]); !more {
+					t.Fatalf("prefix %d accepted too early", i)
+				}
+			}
+			tail := []byte{20, 3, 3, 0, 1, 1, 23, 3, 3, 0, 3, 9, 8, 7}
+			out := &capture{}
+			c := &recordConn{Conn: out}
+			defer c.Close()
+			parts := [][]byte{b[:1], b[1:4], b[4:113], append(bytes.Clone(b[113:]), tail...)}
+			for _, part := range parts {
+				if n, err := c.Write(part); n != len(part) || err != nil {
+					t.Fatalf("write: %d / %d, %v", n, len(part), err)
+				}
+			}
+			if !c.watch.active.Load() {
+				t.Fatal("watch was not armed")
+			}
+			wire := out.buf.Bytes()
+			if !bytes.HasSuffix(wire, tail) {
+				t.Fatal("following records were modified")
+			}
+			wire = wire[:len(wire)-len(tail)]
+			var plain []byte
+			for len(wire) > 0 {
+				if len(wire) < 5 || !bytes.Equal(wire[:3], b[:3]) {
+					t.Fatal("bad header")
+				}
+				n := int(binary.BigEndian.Uint16(wire[3:5]))
+				if n < 1 || n > len(wire)-5 || len(plain) == 0 && n != firstMediaRecord || len(plain) > 0 && n > step {
+					t.Fatalf("bad record size %d", n)
+				}
+				plain = append(plain, wire[5:5+n]...)
+				wire = wire[5+n:]
+			}
+			if !bytes.Equal(plain, b[5:]) {
+				t.Fatal("changed handshake bytes")
+			}
+			// A client that has already split the hello across TLS records must
+			// retain its own framing. Only TUN write boundaries are reassembled.
+			truncated := bytes.Clone(b[:len(b)-1])
+			binary.BigEndian.PutUint16(truncated[3:5], uint16(len(truncated)-5))
+			actual, mode, more := frameHello(truncated)
+			if mode != regular || more || !bytes.Equal(actual, truncated) {
+				t.Fatal("incomplete TLS message modified")
+			}
+		})
+	}
+}
+
+func TestStartupWatch(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		incoming int
+		outgoing int
+		reply    int
+		idle     time.Duration
+		expires  bool
+	}{
+		{"silent handshake", 0, 0, 0, 0, true},
+		{"idle preconnect", 5000, 0, 0, 0, false},
+		{"small control frame", 5000, 64, 0, 0, false},
+		{"pending request", 5000, 4000, 0, 0, true},
+		{"resumed session", 203, 4000, 0, 0, true},
+		{"first response", 5000, 4000, 100, 0, false},
+		{"existing stream", startupBytes, 4000, 0, 0, true},
+		{"steady download", startupBytes, 4000, 125, 0, false},
+		{"short write after startup", startupBytes, 1199, 0, 0, false},
+		{"idle connection", startupBytes, 0, 0, time.Minute, false},
+		{"late request", 5000, 4000, 0, time.Minute, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				local, peer := net.Pipe()
+				defer peer.Close()
+				c := &recordConn{Conn: local, ready: true}
+				defer c.Close()
+				c.startWatch(false)
+				receive := func(n int) {
+					if n == 0 {
+						return
+					}
+					go func() { _, _ = peer.Write(make([]byte, n)) }()
+					if _, err := io.ReadFull(c, make([]byte, n)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				receive(test.incoming)
+				time.Sleep(test.idle)
+				if n := test.outgoing; n != 0 {
+					go func() { _, _ = io.CopyN(io.Discard, peer, int64(n)) }()
+					if wrote, err := c.Write(make([]byte, n)); err != nil || wrote != n {
+						t.Fatalf("sent %d: %v", wrote, err)
+					}
+				}
+				receive(test.reply)
+				time.Sleep(remoteReuseWait + time.Second)
+				synctest.Wait()
+				closed := peer.SetReadDeadline(time.Now().Add(time.Second)) != nil
+				if closed != test.expires {
+					t.Fatalf("closed %v, want %v", closed, test.expires)
+				}
+			})
+		})
+	}
+}
+
+func TestRetrySlot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var slot retrySlot
+		slot.mark("one:443")
+		if slot.take("two:443") || !slot.take("one:443") || slot.take("one:443") {
+			t.Fatal("retry must only match the same endpoint once")
+		}
+		slot.mark("one:443")
+		time.Sleep(retryWindow - time.Millisecond)
+		slot.mark("two:443")
+		time.Sleep(time.Second)
+		if slot.take("one:443") || !slot.take("two:443") {
+			t.Fatal("old expiry removed a newer entry")
+		}
+		slot.mark("three:443")
+		time.Sleep(retryWindow)
+		synctest.Wait()
+		if slot.take("three:443") || slot.endpoint != "" {
+			t.Fatal("stale endpoint was retained")
+		}
+	})
+}
+
+func TestPrimaryTimeouts(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var history retrySlot
+		for _, delay := range []time.Duration{firstWait, retryWait, firstWait} {
+			local, peer := net.Pipe()
+			c := &recordConn{Conn: local, ready: true, retries: &history}
+			c.startWatch(true)
+			go func() { _, _ = peer.Write([]byte("reply")) }()
+			if _, err := io.ReadFull(c, make([]byte, 5)); err != nil {
+				t.Fatal(err)
+			}
+			c.demand(requestBytes)
+			time.Sleep(delay - time.Millisecond)
+			c.demand(requestBytes)
+			if err := peer.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+				t.Fatal("closed early")
+			}
+			time.Sleep(time.Millisecond)
+			synctest.Wait()
+			if peer.SetReadDeadline(time.Now().Add(time.Second)) == nil {
+				t.Fatal("client traffic extended the time limit")
+			}
+			c.Close()
+			peer.Close()
+		}
+		time.Sleep(retryWindow)
+	})
+}

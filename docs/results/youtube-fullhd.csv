@@ -1,0 +1,7 @@
+android,video_id,last_check_ms,first_moving_1080p_sample_ms,last_moving_1080p_sample_ms,seek1_target_ms,seek1_resume_ms,seek2_target_ms,seek2_resume_ms,seek3_target_ms,seek3_resume_ms,new_media_connections_rx_bytes
+15,Q74zmz5A3yM,175700,,,1431812,,,,,,3337263
+16,n5PyzCG1Xbw,123480,,,667696,,1716348,,,,4827243
+15,RWJGj4Xp_do,211260,21610,211260,1349131,1157,3844776,9839,281686,1292,107486115
+17,uiLmddfUapo,206090,18870,206090,7200000,1105,20821303,3502,2993736,5330,122730577
+16,HtrUGMGg2KY,113300,20770,48670,1487557,3133,4114862,,,,15389373
+17,Q74zmz5A3yM,112110,,,,,,,,,629531

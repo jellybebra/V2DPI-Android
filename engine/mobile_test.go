@@ -88,6 +88,7 @@ type capture struct {
 }
 
 func (c *capture) Write(data []byte) (int, error) { return c.buf.Write(data) }
+func (c *capture) Close() error                   { c.closed = true; return nil }
 func (c *capture) CloseWrite() error              { c.closed = true; return nil }
 func (c *capture) Read([]byte) (int, error)       { return 0, io.EOF }
 
@@ -105,7 +106,7 @@ func TestPreserveFirstRecordAndTail(t *testing.T) {
 	}
 	tail := []byte{20, 3, 3, 0, 1, 1}
 	wire, pace, more := frameHello(append(bytes.Clone(hello), tail...))
-	if !pace || more || !bytes.HasSuffix(wire, tail) {
+	if pace != short || more || !bytes.HasSuffix(wire, tail) {
 		t.Fatal("data after ClientHello was lost")
 	}
 	var payload []byte
@@ -129,7 +130,7 @@ func TestPreserveFirstRecordAndTail(t *testing.T) {
 func TestNonHelloAndHalfClose(t *testing.T) {
 	for _, b := range [][]byte{[]byte("GET / HTTP/1.1"), {23, 3, 3, 0, 1, 0}, {22, 3, 3, 255, 255, 1}, {22, 3, 3, 0, 1, 1}, {22, 3, 1, 0, 50, 2}} {
 		actual, pace, more := frameHello(b)
-		if pace || more || !bytes.Equal(actual, b) {
+		if pace != regular || more || !bytes.Equal(actual, b) {
 			t.Fatal("non-hello modified")
 		}
 	}

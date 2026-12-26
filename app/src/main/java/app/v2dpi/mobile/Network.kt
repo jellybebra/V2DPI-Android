@@ -16,6 +16,12 @@ const val TUN_ADDRESS = "172.30.0.1"
 const val TUN_DNS = "172.30.0.2"
 const val TUN_MTU = 1400
 
+// Skip only the measured edge groups and a slow preflight. The player
+// chooses and authenticates its own fallback. Never pin a CDN address.
+private const val UNRESPONSIVE_EDGES =
+    """^rr?[0-9]{1,2}---sn-(aj5go5-(5i|53|5p)|aj5goc-(5j|5x)|5go7yner|5goeen7y)\.googlevideo\.com$"""
+private const val VIDEO_REDIRECTOR = """^redirector\.googlevideo\.com$"""
+
 fun networkOptions(profile: Profile, catalog: Catalog): String {
     val upstream = profile.resolver
     fun dns(tag: String) = obj(
@@ -76,6 +82,13 @@ fun networkOptions(profile: Profile, catalog: Catalog): String {
                 val exceptions = services.flatMap { it.directInDpi }
                 if (exceptions.isNotEmpty())
                     rules.put(obj("domain" to exceptions, "action" to "route", "outbound" to "direct"))
+                if (services.any { it.id == "youtube" }) {
+                    val skipped = listOf(UNRESPONSIVE_EDGES, VIDEO_REDIRECTOR)
+                    dnsRules.put(obj("domain_regex" to skipped,
+                        "action" to "predefined", "rcode" to "NXDOMAIN"))
+                    rules.put(obj("domain_regex" to skipped,
+                        "port" to 443, "action" to "reject", "no_drop" to true))
+                }
             }
             addSites(route, services.flatMap { it.domains }.distinct())
             if (route == Route.VLESS) {

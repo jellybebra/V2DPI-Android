@@ -1,0 +1,17 @@
+android,version,order,video_id,status,first_frame_ms,playing_ms,frame_span_ms,observed_frames,test_ms,new_media_connections,new_connections_with_reply
+17,0.1.0,1,XaJQse2u5TQ,incomplete,,,0,0,30240,11,0
+17,0.1.0,2,YdMzhXY4npc,incomplete,,,0,0,30010,7,0
+17,0.1.0,3,MZWR0ol2WpA,incomplete,,,0,0,30540,4,0
+17,0.1.0,4,qKNkP6IfjvY,incomplete,,,0,0,30260,3,0
+17,0.1.0,5,8Ft5iHhauJ0,incomplete,,,0,0,30500,7,0
+17,0.1.0,6,v6w8hVZPt0o,incomplete,,,0,0,30590,7,0
+17,0.1.0,7,vMF3DYFXN08,incomplete,,,0,0,30310,7,0
+17,0.1.0,8,hgtMWR3TFnY,incomplete,,,0,0,30330,6,0
+17,0.1.1,1,XaJQse2u5TQ,ok,3903,4170,5519,84,9490,3,3
+17,0.1.1,2,YdMzhXY4npc,ok,5923,6150,5676,165,11610,4,4
+17,0.1.1,3,MZWR0ol2WpA,ok,5929,6350,5857,139,11840,4,4
+17,0.1.1,4,qKNkP6IfjvY,ok,5836,6370,6015,168,11880,4,4
+17,0.1.1,5,8Ft5iHhauJ0,ok,2406,2610,5680,92,8180,3,3
+17,0.1.1,6,v6w8hVZPt0o,ok,5310,5520,5612,169,10940,4,4
+17,0.1.1,7,vMF3DYFXN08,ok,10453,10970,5851,176,16340,1,1
+17,0.1.1,8,hgtMWR3TFnY,ok,5422,5730,5582,85,11070,4,4

@@ -149,6 +149,47 @@ class ProfileTest {
         assertEquals("vless", first.getString("outbound"))
     }
 
+    @Test fun youtubeEdgeRulesOnlyApplyToTheDpiRoute() {
+        fun rules(profile: Profile, section: String): List<JSONObject> {
+            val list = JSONObject(networkOptions(profile, catalog)).getJSONObject(section).getJSONArray("rules")
+            return (0 until list.length()).map(list::getJSONObject)
+        }
+        val example = "rr1---sn-aj5goc-5x.googlevideo.com"
+        val manual = Profile(preset = Preset.CUSTOM, server = parseServer(reality))
+        for (section in listOf("route", "dns")) {
+            val rule = rules(Profile(), section).single { it.has("domain_regex") }
+            val names = rule.getJSONArray("domain_regex")
+            fun excluded(host: String) = (0 until names.length()).any { Regex(names.getString(it)).matches(host) }
+            for (host in listOf(example, "redirector.googlevideo.com", "r2---sn-5goeen7y.googlevideo.com", "rr8---sn-aj5go5-53.googlevideo.com")) {
+                assertTrue(host, excluded(host))
+            }
+            for (host in listOf("googlevideo.com", "rr8---sn-8ph2xajvh-3ggl.googlevideo.com",
+                "x.redirector.googlevideo.com", "redirector.googlevideo.com.example.org",
+                "r4---sn-ug5onuxaxjvh-n8v6.googlevideo.com", "rr1---sn-aj5go5-xy.googlevideo.com",
+                "rr1---sn-aj5goc-5x.googlevideoXcom", "www.youtube.com", "a.$example", "$example.example.org")) {
+                assertFalse(host, excluded(host))
+            }
+            if (section == "route") {
+                assertEquals("reject", rule.getString("action"))
+                assertEquals(443, rule.getInt("port"))
+                assertTrue(rule.getBoolean("no_drop"))
+            } else {
+                assertEquals("predefined", rule.getString("action"))
+                assertEquals("NXDOMAIN", rule.getString("rcode"))
+            }
+            val full = manual.copy(preset = Preset.FULL)
+            assertFalse(rules(full, section).any { it.has("domain_regex") })
+            for (route in listOf(Route.VLESS, Route.DIRECT)) {
+                val routed = manual.copy(routes = mapOf("youtube" to route))
+                assertFalse(rules(routed, section).any { it.has("domain_regex") })
+                val list = rules(manual.copy(custom = mapOf(example to route)), section)
+                val first = list.indexOfFirst { it.optJSONArray("domain_suffix")?.optString(0) == example }
+                assertTrue(first >= 0 && first < list.indexOfFirst { it.has("domain_regex") })
+                assertEquals("route", list[first].getString("action"))
+            }
+        }
+    }
+
     @Test fun connectionResultDoesNotConfuseHeadersWithPlayback() {
         assertTrue(Result("HTTP", 100, 200, 32000).ok)
         assertFalse(Result("HTTP", 100, 200, 20480, true).ok)

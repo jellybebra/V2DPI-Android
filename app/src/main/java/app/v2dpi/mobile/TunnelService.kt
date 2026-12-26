@@ -193,6 +193,9 @@ class TunnelService : VpnService() {
                     .addAddress(TUN_ADDRESS, 30).addRoute("0.0.0.0", 0).addDnsServer(TUN_DNS)
                     .setConfigureIntent(PendingIntent.getActivity(this@TunnelService, 1,
                         Intent(this@TunnelService, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
+                // A local tunnel has no data plan of its own. Inherit the
+                // underlying network's cost, including metered Wi-Fi or cellular.
+                if (!profile.usesServer()) builder.setMetered(false)
                 for (pkg in profile.excluded) {
                     if (pkg == packageName) continue
                     try {

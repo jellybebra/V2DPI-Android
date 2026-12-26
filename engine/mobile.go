@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"io"
 	"net"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -17,14 +18,17 @@ import (
 	M "github.com/sagernet/sing/common/metadata"
 )
 
-type mobile struct{ adapter.Outbound }
+type mobile struct {
+	adapter.Outbound
+	retries retrySlot
+}
 
 func newMobile(ctx context.Context, r adapter.Router, l log.ContextLogger, tag string, o option.DirectOutboundOptions) (adapter.Outbound, error) {
 	ob, err := direct.NewOutbound(ctx, r, l, tag, o)
 	if err != nil {
 		return nil, err
 	}
-	return &mobile{ob}, nil
+	return &mobile{Outbound: ob}, nil
 }
 
 func (m *mobile) Type() string { return "mobile" }
@@ -33,7 +37,7 @@ func (m *mobile) DialContext(ctx context.Context, network string, to M.Socksaddr
 	if err != nil || network != "tcp" {
 		return c, err
 	}
-	return &recordConn{Conn: c}, nil
+	return &recordConn{Conn: c, retries: &m.retries}, nil
 }
 
 // The first TLS record may span several TUN reads. Hold at most one plaintext
@@ -43,6 +47,8 @@ type recordConn struct {
 	writeMu sync.Mutex
 	ready   bool
 	pending []byte
+	watch   startupWatch
+	retries *retrySlot
 }
 
 const (
@@ -51,44 +57,91 @@ const (
 	shortDelay   = 22 * time.Millisecond
 )
 
+type pattern uint8
+
+const (
+	regular pattern = iota
+	short
+	media
+	primaryMedia
+)
+
+// Both full and compact player handshakes need their first write paced.
+// Subsequent records, including the video itself, use normal TCP writes.
+const (
+	firstMediaRecord = 20
+	nextMediaRecord  = 32
+	compactRecord    = 8
+	compactChunk     = 290
+	minMediaHello    = 270
+	mediaChunk       = 1250
+	mediaPause       = 2 * time.Millisecond
+	maxMediaHello    = 4096
+)
+
+var mediaName = regexp.MustCompile(`(?i)^rr?[0-9]{1,2}---sn-[a-z0-9][a-z0-9-]{0,49}[a-z0-9]\.googlevideo\.com\.?$`)
+
 // frameHello only changes record boundaries. It never rewrites handshake data,
 // reads credentials, terminates TLS or touches subsequent records.
-func frameHello(data []byte) (wire []byte, pace bool, incomplete bool) {
+func frameHello(data []byte) (wire []byte, mode pattern, incomplete bool) {
 	if len(data) == 0 || data[0] != 22 || len(data) > 1 && data[1] != 3 ||
 		len(data) > 2 && data[2] > 3 || len(data) > 5 && data[5] != 1 {
-		return data, false, false
+		return data, regular, false
 	}
 	if len(data) < 5 {
-		return nil, false, true
+		return nil, regular, true
 	}
 	size := int(binary.BigEndian.Uint16(data[3:5]))
 	if size < 42 || size > maxPlaintext {
-		return data, false, false
+		return data, regular, false
 	}
 	end := size + 5
 	if len(data) < end {
-		return nil, false, true
+		return nil, regular, true
 	}
 	name := tf.IndexTLSServerName(data[:end])
 	if name == nil || name.Length < 3 || name.Length > 253 || name.Index+name.Length > end {
-		return data, false, false
+		return data, regular, false
 	}
 	labels := strings.Split(strings.TrimSuffix(name.ServerName, "."), ".")
 	if len(labels) < 2 {
-		return data, false, false
+		return data, regular, false
 	}
 	pos := name.Index
 	prev := 5
-	wire = make([]byte, 0, len(data)+10)
+	isMedia := end >= minMediaHello && end <= maxMediaHello && len(labels[0]) <= 63 && mediaName.MatchString(name.ServerName)
+	extra := 10
+	step := nextMediaRecord
+	if isMedia {
+		if end < largeHello {
+			step = compactRecord
+		}
+		extra = 5 * (1 + end/step)
+	}
+	wire = make([]byte, 0, len(data)+extra)
 	appendRecord := func(to int) {
 		wire = append(wire, data[:3]...)
 		wire = binary.BigEndian.AppendUint16(wire, uint16(to-prev))
 		wire = append(wire, data[prev:to]...)
 		prev = to
 	}
+	// Keep the handshake and everything after its first record byte-exact.
+	if isMedia {
+		for p := 5 + firstMediaRecord; p < end; p += step {
+			appendRecord(p)
+		}
+		appendRecord(end)
+		wire = append(wire, data[end:]...)
+		mode = media
+		_, group, _ := strings.Cut(strings.ToLower(labels[0]), "---sn-")
+		if group == "8ph2xajvh-3ggl" || group == "8ph2xajvh-3ggs" {
+			mode = primaryMedia
+		}
+		return wire, mode, false
+	}
 	for i, label := range labels {
 		if len(label) == 0 || len(label) > 63 {
-			return data, false, false
+			return data, regular, false
 		}
 		// The player API uses a service label under googleapis.com.
 		if i == len(labels)-2 || (i < len(labels)-2 && strings.HasPrefix(strings.ToLower(label), "youtube")) {
@@ -98,29 +151,56 @@ func frameHello(data []byte) (wire []byte, pace bool, incomplete bool) {
 	}
 	appendRecord(end)
 	wire = append(wire, data[end:]...)
-	return wire, end < largeHello, false
+	if end < largeHello {
+		return wire, short, false
+	}
+	return wire, regular, false
 }
 
 func (c *recordConn) Write(data []byte) (int, error) {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
-	if c.ready || len(data) == 0 {
-		return c.Conn.Write(data)
+	if len(data) == 0 {
+		return 0, nil
+	}
+	if c.ready {
+		c.demand(len(data))
+		n, err := c.Conn.Write(data)
+		if err != nil {
+			c.stopWatch()
+		}
+		return n, err
 	}
 	n := len(data)
 	if len(c.pending) > 0 {
-		data = append(c.pending, data...)
-		c.pending = nil
+		c.pending = append(c.pending, data...)
+		data = c.pending
 	}
-	wire, pace, more := frameHello(data)
+	wire, mode, more := frameHello(data)
 	if more {
-		c.pending = append([]byte(nil), data...)
+		if c.pending == nil {
+			c.pending = append([]byte(nil), data...)
+		}
 		return n, nil
 	}
 	c.ready = true
+	c.pending = nil
+	if mode == media || mode == primaryMedia {
+		cut := mediaChunk
+		if int(binary.BigEndian.Uint16(data[3:5]))+5 < largeHello {
+			cut = compactChunk
+		}
+		c.startWatch(mode == primaryMedia)
+		if err := send(c.Conn, wire[:cut]); err != nil {
+			c.stopWatch()
+			return 0, err
+		}
+		time.Sleep(mediaPause)
+		wire = wire[cut:]
+	}
 	// Short Android/Conscrypt hellos fit in one TCP segment. Only the initial
 	// handshake on selected sites incurs this delay, never subsequent data.
-	if pace {
+	if mode == short {
 		start := 0
 		for _, end := range []int{1, 2, 6} {
 			if err := send(c.Conn, wire[start:end]); err != nil {
@@ -132,6 +212,7 @@ func (c *recordConn) Write(data []byte) (int, error) {
 		wire = wire[start:]
 	}
 	if err := send(c.Conn, wire); err != nil {
+		c.stopWatch()
 		return 0, err
 	}
 	return n, nil
@@ -158,5 +239,5 @@ func (c *recordConn) CloseWrite() error {
 	if half, ok := c.Conn.(interface{ CloseWrite() error }); ok {
 		return half.CloseWrite()
 	}
-	return c.Conn.Close()
+	return c.Close()
 }
