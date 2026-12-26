@@ -82,7 +82,9 @@
     "telegram.dog",
     "telegram-cdn.org",
     "telegramdownload.com",
-    "telegra.ph"
+    "telegra.ph",
+    "tdesktop.com",
+    "telesco.pe"
   ],
   "telegramNetworks": [
     "91.108.56.0/22",
@@ -98,8 +100,10 @@
   "openai": [
     "openai.com",
     "chatgpt.com",
+    "chatgpt.site",
     "oaistatic.com",
-    "oaiusercontent.com"
+    "oaiusercontent.com",
+    "cdn.openaimerge.com"
   ],
   "linkedin": [
     "linkedin.com",
@@ -113,7 +117,8 @@
     "notion.so",
     "notion.site",
     "notion.com",
-    "notionusercontent.com"
+    "notionusercontent.com",
+    "notion-static.com"
   ],
   "patreon": [
     "patreon.com",
@@ -122,5 +127,26 @@
   "claude": [
     "claude.ai",
     "anthropic.com"
+  ],
+  "grok": [
+    "grok.com",
+    "grokusercontent.com",
+    "x.ai"
+  ],
+  "gemini": [
+    "daily-cloudcode-pa.googleapis.com",
+    "cloudcode-pa.googleapis.com",
+    "aicode.googleapis.com",
+    "generativelanguage.googleapis.com",
+    "gemini.google.com",
+    "geminiweb-pa.clients.google.com",
+    "geminiweb-pa.clients6.google.com",
+    "gemini.gstatic.com",
+    "ai.studio",
+    "aistudio.google.com",
+    "waa-pa.clients6.google.com",
+    "alkalimakersuite-pa.clients6.google.com",
+    "webchannel-alkalimakersuite-pa.clients6.google.com",
+    "alkalimakersuiteapplets.pa.clients6.google.com"
   ]
 }

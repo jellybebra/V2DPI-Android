@@ -23,6 +23,7 @@ private const val UNRESPONSIVE_EDGES =
 private const val VIDEO_REDIRECTOR = """^redirector\.googlevideo\.com$"""
 
 fun networkOptions(profile: Profile, catalog: Catalog): String {
+    require(!profile.allVless || profile.server != null)
     val upstream = profile.resolver
     fun dns(tag: String, resolver: Resolver = upstream) = obj(
         "type" to "https", "tag" to tag, "server" to resolver.address,
@@ -48,9 +49,16 @@ fun networkOptions(profile: Profile, catalog: Catalog): String {
         "action" to "predefined", "rcode" to "NOERROR",
     ))
 
-    fun addSites(route: Route, sites: List<String>, custom: Boolean = false) {
+    fun addSites(route: Route, sites: List<String>, custom: Boolean = false, exact: Boolean = false) {
         if (sites.isEmpty()) return
-        fun siteRule() = obj("domain_suffix" to sites)
+        fun siteRule() = obj((if (exact) "domain" else "domain_suffix") to sites)
+        if (route == Route.VLESS && profile.server == null) {
+            // Keep the tunnel usable without a server. Never resolve a private name
+            // through the direct resolver or fall through on cached TLS connections.
+            dnsRules.put(siteRule().put("action", "predefined").put("rcode", "REFUSED"))
+            rules.put(siteRule().put("action", "reject").put("no_drop", true))
+            return
+        }
         if (custom || route == Route.VLESS) {
             dnsRules.put(siteRule().put("action", "route")
                 .put("server", if (route == Route.VLESS) "private-doh" else "doh"))
@@ -152,7 +160,9 @@ fun networkOptions(profile: Profile, catalog: Catalog): String {
                         "port" to 443, "action" to "reject", "no_drop" to true))
                 }
             }
-            addSites(route, services.flatMap { it.domains }.distinct())
+            val (exact, suffix) = services.partition { it.exact }
+            addSites(route, exact.flatMap { it.domains }.distinct(), exact = true)
+            addSites(route, suffix.flatMap { it.domains }.distinct())
             if (route == Route.DPI) {
                 val networks = services.firstOrNull { it.id == "telegram" }?.networks.orEmpty()
                 if (networks.isNotEmpty()) {
@@ -163,7 +173,11 @@ fun networkOptions(profile: Profile, catalog: Catalog): String {
             }
             if (route == Route.VLESS) {
                 val ranges = services.flatMap { it.networks }
-                if (ranges.isNotEmpty()) rules.put(obj("ip_cidr" to ranges, "action" to "route", "outbound" to "vless"))
+                if (ranges.isNotEmpty()) {
+                    rules.put(if (profile.server == null)
+                        obj("ip_cidr" to ranges, "action" to "reject", "no_drop" to true)
+                    else obj("ip_cidr" to ranges, "action" to "route", "outbound" to "vless"))
+                }
             }
         }
     }

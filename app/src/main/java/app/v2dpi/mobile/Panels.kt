@@ -40,14 +40,18 @@ fun Choice(label: String, hint: String, chosen: Boolean, glyph: Glyph? = null,
 fun RouteChoices(selected: Route, hasServer: Boolean, service: Service? = null, change: (Route) -> Unit) {
     val hint = when {
         service?.id == "linkedin" -> "Для www — резервный узел linkedin.com. Файлы static.licdn.com идут напрямую."
-        service?.id == "telegram" -> "MTProto через WebSocket Telegram для дата-центров DC2 и DC4"
+        service?.id == "telegram" -> "MTProto для DC2 и DC4. Остальные подключения напрямую."
         service != null && service.directInDpi.isNotEmpty() ->
             "Напрямую для " + service.directInDpi.joinToString()
         else -> "Прямое соединение с обработкой TLS"
     }
-    Choice("Обход DPI", hint,
+    Choice(if (service?.id == "telegram") "WebSocket" else "Обход DPI", hint,
         selected == Route.DPI, Glyph.Bolt, paint.primary) { change(Route.DPI) }
-    Choice("VLESS", if (hasServer) "Через ваш сервер" else "Сначала добавьте сервер",
+    Choice("VLESS", when {
+        hasServer -> "Через ваш сервер"
+        selected == Route.VLESS -> "Без сервера доступа нет. Нажмите, чтобы добавить сервер."
+        else -> "Сначала добавьте сервер"
+    },
         selected == Route.VLESS, Glyph.Server, paint.primary) { change(Route.VLESS) }
     Choice("Напрямую", "Без обработки трафика",
         selected == Route.DIRECT, Glyph.Globe, paint.faint) { change(Route.DIRECT) }
@@ -102,7 +106,7 @@ fun Popup(
             }
             when (type) {
                 Panel.PRESET -> {
-                    Choice("Встроенный", "Обход DPI для выбранных сервисов без сервера",
+                    Choice("Встроенный", "Локальный обход. Для части сервисов нужен VLESS.",
                         profile.preset == Preset.BUILTIN, Glyph.Bolt) {
                         change { it.copy(preset = Preset.BUILTIN) }
                     }
@@ -163,8 +167,11 @@ fun Popup(
                 }
                 Panel.REMOVE, Panel.RESET -> {
                     val remove = type == Panel.REMOVE
-                    Line(if (remove) "Правила VLESS будут удалены. Для остальных сервисов настройки сохранятся."
-                        else "Свои домены и изменения для сервисов будут удалены. Сервер сохранится.",
+                    Line(when {
+                        !remove -> "Свои домены и изменения для сервисов будут удалены. Сервер сохранится."
+                        profile.allVless -> "Включится встроенный профиль. Сервисы с маршрутом VLESS будут недоступны."
+                        else -> "Маршруты сохранятся. Подключения через VLESS будут заблокированы до добавления сервера."
+                    },
                         15, FontWeight.Medium, p.faint, Modifier.padding(horizontal = 8.dp), 5)
                     Spacer(Modifier.height(21.dp))
                     MainButton(if (remove) "Удалить сервер" else "Сбросить маршруты") {

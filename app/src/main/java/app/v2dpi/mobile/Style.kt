@@ -204,6 +204,20 @@ fun Brand(key: String, compact: Boolean = false) {
         else when (key) {
             "linkedin" -> Line("in", 22, FontWeight.Bold, ink)
             "openai" -> Line("AI", 17, FontWeight.Bold, ink)
+            "grok" -> Line("xAI", 15, FontWeight.Bold, ink)
+            "gemini" -> Canvas(Modifier.size(22.dp)) {
+                val m = size.width / 2
+                val w = size.width
+                val b = m * .43f
+                drawPath(Path().apply {
+                    moveTo(m, 0f)
+                    cubicTo(m, m - b, m + b, m, w, m)
+                    cubicTo(m + b, m, m, m + b, m, w)
+                    cubicTo(m, m + b, m - b, m, 0f, m)
+                    cubicTo(m - b, m, m, m - b, m, 0f)
+                    close()
+                }, ink)
+            }
             "rutracker" -> Line("Ru", 16, FontWeight.Bold, ink)
             else -> Mark(Glyph.Globe, ink)
         }

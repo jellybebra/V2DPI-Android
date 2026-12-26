@@ -64,10 +64,9 @@ fun ImportPage(profile: Profile, back: () -> Unit, save: (Server) -> Unit) {
                 Spacer(Modifier.width(8.dp))
                 Line("Вставить из буфера", 14, FontWeight.Bold, p.primary)
             }
-            if (replacing) {
-                Line("После сохранения маршруты VLESS будут использовать новый сервер.", 14,
-                    FontWeight.Medium, p.faint, Modifier.padding(vertical = 8.dp), 4)
-            }
+            Line(if (replacing) "После сохранения маршруты VLESS будут использовать новый сервер."
+                else "После сохранения трафик по правилам VLESS пойдёт через этот сервер.", 14,
+                FontWeight.Medium, p.faint, Modifier.padding(vertical = 8.dp), 4)
             Spacer(Modifier.height(22.dp))
             MainButton(if (replacing) "Заменить" else "Добавить сервер", enabled = link.isNotBlank()) {
                 try {

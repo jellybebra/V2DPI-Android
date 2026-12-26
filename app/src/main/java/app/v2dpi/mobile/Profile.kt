@@ -30,15 +30,25 @@ data class Service(
     val default: Route,
     val networks: List<String> = emptyList(),
     val directInDpi: List<String> = emptyList(),
+    val exact: Boolean = false,
 )
 
 class Catalog(json: String) {
+    companion object {
+        // V2DPI revision 31, Routes::default() and foreign_rules().
+        // Keep ordinary Google sign-in, Play, YouTube and Telegram separate.
+        val foreign = setOf("openai", "claude", "gemini", "grok", "notion")
+    }
     private val source = JSONObject(json)
     private fun service(id: String, title: String, enabled: Boolean = false,
-                        directInDpi: List<String> = emptyList()): Service =
+                        directInDpi: List<String> = emptyList(), exact: Boolean = false): Service =
         Service(id, title, source.getJSONArray(id).strings(),
-            if (enabled) Route.DPI else Route.DIRECT,
-            source.optJSONArray(id + "Networks")?.strings().orEmpty(), directInDpi)
+            when {
+                id in foreign -> Route.VLESS
+                enabled -> Route.DPI
+                else -> Route.DIRECT
+            },
+            source.optJSONArray(id + "Networks")?.strings().orEmpty(), directInDpi, exact)
 
     val services = listOf(
         service("youtube", "YouTube", true),
@@ -48,17 +58,19 @@ class Catalog(json: String) {
         service("facebook", "Facebook", true),
         service("telegram", "Telegram", true),
         service("openai", "ChatGPT"),
+        service("claude", "Claude"),
+        service("gemini", "Gemini и AI Studio", exact = true),
+        service("grok", "Grok"),
+        service("notion", "Notion"),
         service("linkedin", "LinkedIn", true, directInDpi = listOf("static.licdn.com")),
         service("soundcloud", "SoundCloud", true, directInDpi = listOf("m.soundcloud.com")),
         service("rutracker", "RuTracker", true),
-        service("medium", "Medium"),
-        service("notion", "Notion"),
-        service("patreon", "Patreon"),
-        service("claude", "Claude"),
+        service("medium", "Medium", true),
+        service("patreon", "Patreon", true),
         service("twitch", "Twitch"),
         service("steam", "Steam"),
         service("pinterest", "Pinterest"),
-        service("vercel", "Vercel")
+        service("vercel", "Vercel", true, directInDpi = listOf("vercel.com"))
     )
     val byId = services.associateBy { it.id }
 }
@@ -78,13 +90,11 @@ data class Profile(
         Preset.BUILTIN -> service.default
         Preset.CUSTOM -> routes[service.id] ?: service.default
     }
-    fun usesServer() = allVless || preset == Preset.CUSTOM && (Route.VLESS in routes.values || Route.VLESS in custom.values)
+    fun usesServer() = server != null && (preset != Preset.CUSTOM ||
+        Route.VLESS in routes.values || Route.VLESS in custom.values || Catalog.foreign.any { it !in routes })
     fun hasRules() = custom.isNotEmpty() || routes.isNotEmpty()
-    fun clearServer() = copy(
-        server = null, preset = if (allVless) Preset.BUILTIN else preset,
-        routes = routes.filterValues { it != Route.VLESS },
-        custom = custom.filterValues { it != Route.VLESS },
-    )
+    // A missing server must not turn a private route into an ordinary connection.
+    fun clearServer() = copy(server = null, preset = if (allVless) Preset.BUILTIN else preset)
 
     fun encode(): String = JSONObject().apply {
         put("version", 1)
@@ -114,7 +124,7 @@ data class Profile(
                 obj.getJSONArray("excluded").strings().toSet(),
                 Appearance.valueOf(obj.getString("theme")),
             ).also {
-                require(it.server != null || !it.allVless && Route.VLESS !in it.routes.values && Route.VLESS !in it.custom.values)
+                require(!it.allVless || it.server != null)
                 require(it.custom.size <= CUSTOM_LIMIT && it.custom.keys.all { s -> domain(s) == s })
             }
         }

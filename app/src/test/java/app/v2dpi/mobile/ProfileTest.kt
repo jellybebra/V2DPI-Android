@@ -210,6 +210,93 @@ class ProfileTest {
         }
     }
 
+    @Test fun desktopForeignExitsAreIsolatedFromSharedGoogleAndLocalServices() {
+        val noServer = Profile()
+        val withServer = noServer.copy(server = parseServer(reality))
+        val privateSites = setOf("openai", "claude", "gemini", "notion", "grok")
+        assertFalse(noServer.usesServer())
+        assertTrue(withServer.usesServer())
+        assertEquals(20, catalog.services.size)
+        assertEquals(privateSites, catalog.services.filter { it.default == Route.VLESS }.map { it.id }.toSet())
+        for (id in listOf("youtube", "telegram", "twitter", "discord", "instagram", "facebook", "rutracker",
+            "patreon", "medium", "vercel", "linkedin", "soundcloud")) {
+            for (p in listOf(noServer, withServer))
+                assertEquals(Route.DPI, p.route(catalog.byId.getValue(id)))
+        }
+
+        val suffix = setOf("openai.com", "chatgpt.com", "chatgpt.site", "oaistatic.com", "oaiusercontent.com",
+            "cdn.openaimerge.com", "claude.ai", "anthropic.com", "grok.com", "grokusercontent.com", "x.ai",
+            "notion.com", "notion.so", "notion.site", "notionusercontent.com", "notion-static.com")
+        val exact = setOf("daily-cloudcode-pa.googleapis.com", "cloudcode-pa.googleapis.com", "aicode.googleapis.com",
+            "generativelanguage.googleapis.com", "gemini.google.com", "geminiweb-pa.clients.google.com",
+            "geminiweb-pa.clients6.google.com", "gemini.gstatic.com", "ai.studio", "aistudio.google.com",
+            "waa-pa.clients6.google.com", "alkalimakersuite-pa.clients6.google.com",
+            "webchannel-alkalimakersuite-pa.clients6.google.com", "alkalimakersuiteapplets.pa.clients6.google.com")
+        for (p in listOf(noServer, withServer)) {
+            val config = JSONObject(networkOptions(p, catalog))
+            assertEquals("direct", config.getJSONObject("route").getString("final"))
+            assertTrue(config.toString().contains("telegram-ws"))
+            if (p.server == null) {
+                assertFalse(config.toString().contains("private-doh"))
+                assertFalse(config.toString().contains("vless"))
+            } else {
+                val servers = config.getJSONObject("dns").getJSONArray("servers")
+                val privateDns = (0 until servers.length()).map(servers::getJSONObject)
+                    .single { it.getString("tag") == "private-doh" }
+                assertEquals("vless", privateDns.getString("detour"))
+            }
+            for (section in listOf("dns", "route")) {
+                val array = config.getJSONObject(section).getJSONArray("rules")
+                val all = (0 until array.length()).map(array::getJSONObject)
+                val privateRules = all.filter {
+                    if (p.server != null) it.optString("outbound") == "vless" || it.optString("server") == "private-doh"
+                    else it.optString("rcode") == "REFUSED" ||
+                        it.optString("action") == "reject" && !it.has("port")
+                }
+                assertEquals(2, privateRules.size)
+                for ((key, expected) in listOf("domain_suffix" to suffix, "domain" to exact)) {
+                    val rule = privateRules.single { it.has(key) }
+                    val entries = rule.getJSONArray(key)
+                    assertEquals(expected, (0 until entries.length()).map(entries::getString).toSet())
+                    if (p.server == null) {
+                        if (section == "dns") assertEquals("predefined", rule.getString("action"))
+                        else assertTrue(rule.getBoolean("no_drop"))
+                    }
+                }
+            }
+        }
+        val switched = withServer.copy(preset = Preset.CUSTOM, routes = privateSites.associateWith { Route.DIRECT })
+        assertFalse(switched.usesServer())
+        assertFalse(networkOptions(switched, catalog).contains("private-doh"))
+        assertTrue(switched.copy(preset = Preset.BUILTIN).usesServer())
+    }
+
+    @Test fun missingServerPreservesOverridesAndRejectsCustomTraffic() {
+        val profile = Profile(preset = Preset.CUSTOM,
+            routes = mapOf("telegram" to Route.VLESS, "notion" to Route.DIRECT),
+            custom = mapOf("chatgpt.com" to Route.DIRECT, "example.net" to Route.VLESS))
+        val again = Profile.decode(profile.encode())
+        assertEquals(profile, again)
+        val raw = networkOptions(again, catalog)
+        assertFalse(raw.contains("notion.so"))
+        assertFalse(raw.contains("telegram-ws"))
+        for (section in listOf("dns", "route")) {
+            val a = JSONObject(raw).getJSONObject(section).getJSONArray("rules")
+            val all = (0 until a.length()).map(a::getJSONObject)
+            val chosen = all.first { it.toString().contains("chatgpt.com") }
+            if (section == "dns") assertEquals("doh", chosen.getString("server"))
+            else assertEquals("direct", chosen.getString("outbound"))
+            for (key in listOf("example.net", "telegram.org")) {
+                val blocked = all.first { it.toString().contains(key) }
+                if (section == "dns") assertEquals("REFUSED", blocked.getString("rcode"))
+                else assertEquals("reject", blocked.getString("action"))
+            }
+            if (section == "route")
+                assertEquals("reject", all.single { it.has("ip_cidr") }.getString("action"))
+        }
+        assertTrue(again.copy(server = parseServer(reality)).usesServer())
+    }
+
     @Test fun profileIsolationAndRemoval() {
         val split = Profile(server = parseServer(reality), preset = Preset.CUSTOM,
             routes = mapOf("youtube" to Route.VLESS, "twitter" to Route.DIRECT),
@@ -219,13 +306,15 @@ class ProfileTest {
         assertEquals(split.encode(), p.encode())
         assertEquals("Test VPN", p.server!!.name)
         val builtin = p.copy(preset = Preset.BUILTIN)
-        assertFalse(builtin.usesServer())
-        assertEquals(networkOptions(Profile(resolver = Resolver.GOOGLE), catalog), networkOptions(builtin, catalog))
+        assertTrue(builtin.usesServer())
+        assertEquals(networkOptions(Profile(server = p.server, resolver = Resolver.GOOGLE), catalog), networkOptions(builtin, catalog))
         assertEquals(Route.DPI, builtin.route(catalog.byId.getValue("youtube")))
         val clean = p.clearServer()
         assertNull(clean.server)
-        assertEquals(mapOf("twitter" to Route.DIRECT), clean.routes)
-        assertEquals(mapOf("a.example.net" to Route.DPI), clean.custom)
+        assertEquals(p.routes, clean.routes)
+        assertEquals(p.custom, clean.custom)
+        assertFalse(networkOptions(clean, catalog).contains("vless"))
+        assertEquals(clean, Profile.decode(clean.encode()))
         assertFalse(clean.usesServer())
         assertFalse(clean.encode().contains(id))
         assertEquals(Preset.BUILTIN, p.copy(preset = Preset.FULL).clearServer().preset)
@@ -342,7 +431,10 @@ class ProfileTest {
             Profile(preset = Preset.FULL, server = server),
             Profile(preset = Preset.FULL, server = parseServer(base + "tls&type=tcp&alpn=h2,http%2F1.1")),
             Profile(preset = Preset.CUSTOM, routes = mapOf("telegram" to Route.VLESS, "discord" to Route.VLESS), server = server),
-            Profile(preset = Preset.CUSTOM, custom = (1..100).associate { "host$it.example.com" to Route.DPI }))
+            Profile(preset = Preset.CUSTOM, custom = (1..100).associate { "host$it.example.com" to Route.DPI }),
+            Profile(server = server),
+            Profile(preset = Preset.CUSTOM, routes = mapOf("telegram" to Route.VLESS),
+                custom = mapOf("example.net" to Route.VLESS, "chatgpt.com" to Route.DIRECT)))
         for ((i, profile) in cases.withIndex()) File(dir, "$i.json").writeText(networkOptions(profile, catalog))
     }
 }

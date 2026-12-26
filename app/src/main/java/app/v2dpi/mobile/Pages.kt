@@ -78,15 +78,21 @@ fun routeColor(route: Route) = when (route) {
 }
 
 @Composable
-private fun RuleRow(key: String, title: String, route: Route, onClick: () -> Unit) {
-    val color = routeColor(route)
+private fun RuleRow(key: String, title: String, route: Route, hasServer: Boolean, onClick: () -> Unit) {
+    val waiting = route == Route.VLESS && !hasServer
+    val color = if (waiting) paint.faint else routeColor(route)
+    val label = when {
+        waiting -> "Нужен VLESS"
+        key == "telegram" && route == Route.DPI -> "WebSocket"
+        else -> route.label
+    }
     Row(Modifier.clickable(role = Role.Button, onClick = onClick).fillMaxWidth()
         .padding(horizontal = 15.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
         Brand(key)
         Spacer(Modifier.width(12.dp))
         Line(title, 15, FontWeight.Bold, modifier = Modifier.weight(1f), lines = 2)
         Spacer(Modifier.width(5.dp))
-        Line(route.label, 12, FontWeight.SemiBold, color,
+        Line(label, 12, FontWeight.SemiBold, color,
             Modifier.background(paint.well, RoundedCornerShape(10.dp)).padding(horizontal = 9.dp, vertical = 6.dp))
         Spacer(Modifier.width(6.dp))
         Mark(Glyph.Arrow, paint.dim, 14.dp, 2.2f)
@@ -124,7 +130,7 @@ fun Rules(catalog: Catalog, profile: Profile, choose: () -> Unit, edit: (String,
                     Block {
                         own.toList().forEachIndexed { index, (domain, mode) ->
                             if (index > 0) DividerLine(66)
-                            RuleRow("custom", domain, mode) { edit(domain, true) }
+                            RuleRow("custom", domain, mode, profile.server != null) { edit(domain, true) }
                         }
                     }
                     Section("Сервисы")
@@ -143,7 +149,7 @@ fun Rules(catalog: Catalog, profile: Profile, choose: () -> Unit, edit: (String,
                 val bottom = if (index == items.lastIndex) 20.dp else 0.dp
                 Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(top, top, bottom, bottom)).background(p.card)) {
                     if (index > 0) DividerLine(66)
-                    RuleRow(service.id, service.title, profile.route(service)) {
+                    RuleRow(service.id, service.title, profile.route(service), profile.server != null) {
                         if (profile.allVless) choose() else edit(service.id, false)
                     }
                 }
