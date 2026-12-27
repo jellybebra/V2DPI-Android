@@ -13,9 +13,28 @@ fi
 # is compiled. Keep incremental compilation for development builds only.
 ./gradlew -Pkotlin.incremental=false :app:assembleRelease
 unsigned=app/build/outputs/apk/release/app-release-unsigned.apk
+if [ "$output" = "--github" ]; then
+    version=$("$tools/aapt2" dump badging "$unsigned" |
+        sed -nE "s/^package: name='app[.]v2dpi[.]mobile' .*versionName='([0-9]+[.][0-9]+[.][0-9]+)'.*/\1/p")
+    test -n "$version" || { echo "Unexpected release package or version" >&2; exit 1; }
+    dir="app/build/outputs/github/v$version"
+    mkdir -p "$dir"
+    output="$dir/V2DPI-Android-$version-arm64.apk"
+fi
 "$tools/zipalign" -c -P 16 4 "$unsigned"
 "$tools/apksigner" sign --ks "$identity/release.p12" --ks-key-alias v2dpi-android \
     --ks-pass "file:$identity/password" --v4-signing-enabled false --out "$output" "$unsigned"
 "$tools/apksigner" verify --verbose "$output"
 "$tools/zipalign" -c -P 16 4 "$output"
+if [ "${1:-}" = "--github" ]; then
+    (
+        cd "$dir"
+        if command -v shasum >/dev/null 2>&1; then
+            shasum -a 256 "${output##*/}" > SHA256SUMS
+        else
+            sha256sum "${output##*/}" > SHA256SUMS
+        fi
+    )
+    echo "$dir/SHA256SUMS"
+fi
 echo "$output"

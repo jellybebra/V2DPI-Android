@@ -11,6 +11,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -58,7 +59,8 @@ private fun connectionLabel(): String {
 
 @Composable
 fun Home(profile: Profile, state: Status, enabled: Boolean, toggle: () -> Unit,
-         settings: () -> Unit, choose: () -> Unit, server: () -> Unit) {
+         settings: () -> Unit, choose: () -> Unit, server: () -> Unit,
+         upgrade: String?, updates: () -> Unit) {
     val p = paint
     val network = connectionLabel()
     val on = state.phase == Phase.Up
@@ -85,6 +87,16 @@ fun Home(profile: Profile, state: Status, enabled: Boolean, toggle: () -> Unit,
                 Spacer(Modifier.width(10.dp))
                 Line("V2DPI", if (short) 21 else 25, FontWeight.Bold)
                 Spacer(Modifier.weight(1f))
+                if (upgrade != null) {
+                    Row(Modifier.clip(RoundedCornerShape(24.dp)).background(p.primary)
+                        .clickable(onClick = updates, role = Role.Button, onClickLabel = "Открыть обновление")
+                        .padding(horizontal = 13.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Mark(Glyph.Download, p.contrast, 16.dp, 2f)
+                        Spacer(Modifier.width(6.dp))
+                        Line(upgrade, 13, FontWeight.Bold, p.contrast)
+                    }
+                    Spacer(Modifier.width(10.dp))
+                }
                 TapIcon(Glyph.Settings, "Настройки", settings)
             }
 

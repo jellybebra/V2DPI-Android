@@ -29,6 +29,14 @@ class MainActivity : ComponentActivity() {
     // Accept one plain-text link. No URI grants, automatic fetch or selection.
     // Replace the incoming Intent immediately and keep the draft out of saved state.
     private fun receive(incoming: Intent, fresh: Boolean) {
+        if (incoming.action == OPEN_UPDATES) {
+            setIntent(Intent(this, MainActivity::class.java).setAction(Intent.ACTION_MAIN))
+            if (fresh) {
+                shared = null
+                model.openUpdates.value = true
+            }
+            return
+        }
         if (incoming.action != Intent.ACTION_SEND) return
         setIntent(Intent(this, MainActivity::class.java).setAction(Intent.ACTION_MAIN))
         if (!fresh || incoming.type != "text/plain") return
@@ -42,6 +50,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private val model by viewModels<AppModel>()
+    override fun onStart() {
+        super.onStart()
+        model.checkUpdates()
+    }
+
     private val permission = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (it.resultCode == RESULT_OK) start()
         else model.messages.tryEmit("Для подключения нужно разрешение на VPN")
@@ -86,7 +99,7 @@ enum class Tab(val title: String, val icon: Glyph) {
     HOME("Главная", Glyph.Home), RULES("Маршруты", Glyph.Layers), CHECKS("Проверка", Glyph.Pulse)
 }
 
-enum class Screen { MAIN, SETTINGS, APPS, SERVER, SERVERS, PRIORITY, EVENTS, CUSTOM, NOTICES, WARP, PROTON, PEERS, FINDER, FINDER_OPTIONS }
+enum class Screen { MAIN, SETTINGS, UPDATES, APPS, SERVER, SERVERS, PRIORITY, EVENTS, CUSTOM, NOTICES, WARP, PROTON, PEERS, FINDER, FINDER_OPTIONS }
 enum class Panel { PRESET, ROUTE, TELEGRAM, DNS, THEME, RESET }
 
 @Composable
@@ -119,6 +132,20 @@ private fun App(model: AppModel, profile: Profile, toggle: () -> Unit, shared: S
     var viaProton by rememberSaveable { mutableStateOf(false) }
     val state by Tunnel.state.collectAsStateWithLifecycle()
     val saving by model.saving.collectAsStateWithLifecycle()
+    val update by model.updates.state.collectAsStateWithLifecycle()
+    val openUpdates by model.openUpdates.collectAsStateWithLifecycle()
+    var updateOrigin by rememberSaveable { mutableStateOf(Screen.MAIN) }
+    fun updates(from: Screen) {
+        updateOrigin = from
+        panel = null
+        screen = Screen.UPDATES
+    }
+    LaunchedEffect(openUpdates) {
+        if (openUpdates) {
+            updates(Screen.MAIN)
+            model.openUpdates.value = false
+        }
+    }
     val drafts = rememberSaveableStateHolder()
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(model) {
@@ -129,6 +156,7 @@ private fun App(model: AppModel, profile: Profile, toggle: () -> Unit, shared: S
         if (panel != null) return close()
         when (screen) {
             Screen.MAIN -> tab = Tab.HOME
+            Screen.UPDATES -> screen = updateOrigin
             Screen.APPS, Screen.NOTICES -> screen = Screen.SETTINGS
             Screen.CUSTOM -> { drafts.removeState("domain"); screen = Screen.MAIN }
             Screen.SERVER -> {
@@ -199,7 +227,8 @@ private fun App(model: AppModel, profile: Profile, toggle: () -> Unit, shared: S
                 Box(Modifier.weight(1f)) {
                     when (tab) {
                         Tab.HOME -> Home(profile, state, !saving, toggle,
-                            { screen = Screen.SETTINGS }, { panel = Panel.PRESET }, ::server)
+                            { screen = Screen.SETTINGS }, { panel = Panel.PRESET }, ::server,
+                            update.release?.version) { updates(Screen.MAIN) }
                         Tab.RULES -> Rules(model.catalog, profile,
                             choose = { panel = Panel.PRESET },
                             edit = { id, custom ->
@@ -211,9 +240,11 @@ private fun App(model: AppModel, profile: Profile, toggle: () -> Unit, shared: S
                 }
                 Navigation(tab) { tab = it }
             }
-            Screen.SETTINGS -> Settings(profile, ::back, { panel = it }) {
+            Screen.UPDATES -> UpdatePage(model, update, state.phase != Phase.Down, ::back)
+            Screen.SETTINGS -> Settings(profile, update.release?.version, ::back, { panel = it }) {
                 fromSettings = it == Screen.SERVERS
-                if (it == Screen.WARP || it == Screen.PROTON) setup(if (it == Screen.WARP) Route.WARP else Route.PROTON)
+                if (it == Screen.UPDATES) updates(Screen.SETTINGS)
+                else if (it == Screen.WARP || it == Screen.PROTON) setup(if (it == Screen.WARP) Route.WARP else Route.PROTON)
                 else screen = it
             }
             Screen.WARP -> WarpPage(model, profile, ::back)

@@ -113,6 +113,7 @@ enum class Glyph(val data: String) {
     More("M5 12 H5.1 M12 12 H12.1 M19 12 H19.1"),
     Up("M5 14 L12 7 L19 14"),
     Down("M5 10 L12 17 L19 10"),
+    Download("M12 3 V15 M7 10 L12 15 L17 10 M4 15 V19 Q4 21 6 21 H18 Q20 21 20 19 V15"),
     Clock("M21 12 A9 9 0 1 1 3 12 A9 9 0 1 1 21 12 M12 7 V12 L16 14"),
     Power("M12 2.5 V11.5 M6.2 5.3 A9 9 0 1 0 17.8 5.3")
 }

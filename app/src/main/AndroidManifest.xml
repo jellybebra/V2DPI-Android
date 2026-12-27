@@ -6,10 +6,12 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <queries>
         <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent>
     </queries>
-    <application android:allowBackup="false" android:dataExtractionRules="@xml/no_backup" android:label="V2DPI" android:icon="@mipmap/ic_launcher" android:theme="@style/Theme.V2DPI" android:supportsRtl="true" android:usesCleartextTraffic="false">
+    <application android:name=".MobileApplication" android:allowBackup="false" android:dataExtractionRules="@xml/no_backup" android:label="V2DPI" android:icon="@mipmap/ic_launcher" android:theme="@style/Theme.V2DPI" android:supportsRtl="true" android:usesCleartextTraffic="false">
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop" android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -21,6 +23,11 @@
                 <data android:mimeType="text/plain"/>
             </intent-filter>
         </activity>
+        <service android:name=".UpdateJob" android:exported="true" android:permission="android.permission.BIND_JOB_SERVICE"/>
+        <provider android:name=".UpdateProvider" android:authorities="${applicationId}.updates"
+            android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/updates"/>
+        </provider>
         <service android:name=".FinderService" android:exported="false" android:foregroundServiceType="dataSync"/>
         <!-- VPN user consent qualifies for systemExempted. The alarm permissions
              suggested by this lint rule apply to a different exemption. -->

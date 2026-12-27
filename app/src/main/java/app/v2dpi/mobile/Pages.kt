@@ -168,23 +168,46 @@ fun OptionRow(glyph: Glyph, title: String, value: String = "", color: Color = pa
         .padding(horizontal = 15.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
         TintIcon(glyph, color)
         Spacer(Modifier.width(12.dp))
-        Line(title, 15, FontWeight.Bold, modifier = Modifier.weight(1f), lines = 2)
-        if (value.isNotEmpty()) Line(value, 13, FontWeight.Medium, paint.faint, Modifier.widthIn(max = 110.dp))
+        FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(3.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+            Line(title, 15, FontWeight.Bold, modifier = Modifier.padding(end = 5.dp), lines = 2)
+            if (value.isNotEmpty()) Line(value, 13, FontWeight.Medium, paint.faint, lines = 2)
+        }
         Spacer(Modifier.width(6.dp))
         Mark(Glyph.Arrow, paint.dim, 16.dp, 2f)
     }
 }
 
 @Composable
-fun Settings(profile: Profile, back: () -> Unit, panel: (Panel) -> Unit, page: (Screen) -> Unit) {
+internal fun NotificationsSetting(channel: String? = null) {
     val context = LocalContext.current
     val notifications = context.getSystemService(NotificationManager::class.java)
-    var allowed by remember { mutableStateOf(notifications.areNotificationsEnabled()) }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed = it }
-    LifecycleResumeEffect(Unit) {
-        allowed = notifications.areNotificationsEnabled()
+    fun enabled() = notifications.areNotificationsEnabled() && (channel == null ||
+        notifications.getNotificationChannel(channel)?.importance != NotificationManager.IMPORTANCE_NONE)
+    var allowed by remember { mutableStateOf(enabled()) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed = enabled() }
+    LifecycleResumeEffect(channel) {
+        allowed = enabled()
         onPauseOrDispose { }
     }
+    OptionRow(Glyph.Bell, "Уведомления", if (allowed) "Вкл." else "Выкл.") {
+        val ui = context.getSharedPreferences("ui", 0)
+        if (!notifications.areNotificationsEnabled() && !ui.getBoolean("asked", false)) {
+            ui.edit { putBoolean("asked", true) }
+            permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            val settings = if (channel != null && notifications.areNotificationsEnabled() &&
+                notifications.getNotificationChannel(channel) != null)
+                Intent(AndroidSettings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                    .putExtra(AndroidSettings.EXTRA_CHANNEL_ID, channel)
+            else Intent(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS)
+            context.startActivity(settings.putExtra(AndroidSettings.EXTRA_APP_PACKAGE, context.packageName))
+        }
+    }
+}
+
+@Composable
+fun Settings(profile: Profile, upgrade: String?, back: () -> Unit, panel: (Panel) -> Unit, page: (Screen) -> Unit) {
     Column {
         Header("Настройки", back)
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 20.dp)) {
@@ -210,15 +233,9 @@ fun Settings(profile: Profile, back: () -> Unit, panel: (Panel) -> Unit, page: (
             Block {
                 OptionRow(Glyph.Moon, "Тема", profile.theme.label, paint.primary) { panel(Panel.THEME) }
                 DividerLine(69)
-                OptionRow(Glyph.Bell, "Уведомления", if (allowed) "Вкл." else "Выкл.") {
-                    if (allowed || context.getSharedPreferences("ui", 0).getBoolean("asked", false)) {
-                        context.startActivity(Intent(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS)
-                            .putExtra(AndroidSettings.EXTRA_APP_PACKAGE, context.packageName))
-                    } else {
-                        context.getSharedPreferences("ui", 0).edit { putBoolean("asked", true) }
-                        permission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    }
-                }
+                NotificationsSetting()
+                DividerLine(69)
+                OptionRow(Glyph.Download, "Обновления", upgrade?.let { "Доступна $it" }.orEmpty()) { page(Screen.UPDATES) }
                 DividerLine(69)
                 OptionRow(Glyph.Info, "О приложении", BuildConfig.VERSION_NAME, paint.good) { page(Screen.NOTICES) }
             }

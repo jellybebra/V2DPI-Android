@@ -14,6 +14,17 @@ import kotlinx.coroutines.sync.withLock
 data class Installed(val pkg: String, val label: String)
 
 class AppModel(private val app: Application) : AndroidViewModel(app) {
+    internal val updates = (app as MobileApplication).updates
+    internal val openUpdates = MutableStateFlow(false)
+
+    fun checkUpdates(manual: Boolean = false) {
+        viewModelScope.launch { updates.check(manual) }
+    }
+
+    fun fetchUpdate() {
+        viewModelScope.launch { updates.fetch() }
+    }
+
     val catalog = loadCatalog(app)
     val profile = MutableStateFlow<Profile?>(null)
     val loadError = MutableStateFlow(false)
@@ -26,6 +37,7 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
 
     init {
         reload()
+        scheduleCheck(app, updates.state.value.automatic)
         viewModelScope.launch {
             Tunnel.state.map { it.phase }.distinctUntilChanged().collect {
                 if (it == Phase.Starting || it == Phase.Stopping) {
