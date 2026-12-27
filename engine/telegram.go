@@ -185,7 +185,13 @@ type telegramDialer struct {
 // VpnService.protect, and TLS must authenticate Telegram's DC hostname.
 func (d *telegramDialer) DialContext(ctx context.Context, network string, to M.Socksaddr) (net.Conn, error) {
 	if network == "tcp" && d.host != "" {
-		if ws, err := d.connectWS(ctx); err == nil {
+		route := d.fallback.fileRoute(d.host, to)
+		if route != nil {
+			if reason := route.recovery(); reason != "" {
+				return d.fallback.backup(ctx, to, reason)
+			}
+		}
+		if ws, err := d.connectWS(ctx, route); err == nil {
 			return ws, nil
 		}
 		if err := ctx.Err(); err != nil {
@@ -201,7 +207,7 @@ func (d *telegramDialer) DialContext(ctx context.Context, network string, to M.S
 	return d.Dialer.DialContext(ctx, network, to)
 }
 
-func (d *telegramDialer) connectWS(ctx context.Context) (net.Conn, error) {
+func (d *telegramDialer) connectWS(ctx context.Context, route *telegramFileRoute) (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3500*time.Millisecond)
 	defer cancel()
 	cfg, err := websocket.NewConfig("wss://"+d.host+"/apiws", "https://web.telegram.org")
@@ -213,7 +219,15 @@ func (d *telegramDialer) connectWS(ctx context.Context) (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	return upgradeTelegram(ctx, raw, cfg, &tls.Config{ServerName: d.host, MinVersion: tls.VersionTLS12})
+	tc := &tls.Config{ServerName: d.host, MinVersion: tls.VersionTLS12}
+	if route != nil {
+		file, err := openTelegramFile(ctx, raw, tc, route)
+		if err != nil {
+			return nil, err
+		}
+		return &telegramStream{Conn: file, raw: file, media: true}, nil
+	}
+	return upgradeTelegram(ctx, raw, cfg, tc)
 }
 
 func upgradeTelegram(ctx context.Context, raw net.Conn, cfg *websocket.Config, tc *tls.Config) (net.Conn, error) {

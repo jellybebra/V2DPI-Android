@@ -86,7 +86,10 @@ fun RouteChoices(selected: Route, profile: Profile, service: Service? = null,
 private fun TelegramReserve(profile: Profile, choose: (Route) -> Unit) {
     val selected = profile.telegramFallback
     val events = TelegramEvent.recent(Tunnel.state.collectAsStateWithLifecycle().value.telegram)
-    Line("Выбранный туннель включится, если прямое соединение не установится за 0,8 с.",
+    val hint = if (selected == Route.WARP)
+        "Если за 0,8 с нет прямой связи, включится WARP. При сбое WebSocket резерв для файлов действует 30 с."
+    else "Выбранный туннель включится, если прямое соединение не установится за 0,8 с."
+    Line(hint,
         14, FontWeight.Medium, paint.faint, Modifier.padding(start = 8.dp, end = 8.dp, bottom = 12.dp), 4)
     Choice("Напрямую", "Без дополнительного туннеля", selected == Route.DIRECT, Glyph.Globe) { choose(Route.DIRECT) }
     Choice("WARP", "Cloudflare через MASQUE",

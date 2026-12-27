@@ -229,3 +229,78 @@ func TestTelegramFallbackSessionTotals(t *testing.T) {
 		}
 	}
 }
+
+func TestTelegramFileRecoveryScope(t *testing.T) {
+	warp := &telegramFallback{tag: "warp"}
+	for _, tc := range []struct {
+		host, addr string
+		want       *telegramFileRoute
+	}{
+		{telegramMedia2, "149.154.167.222:443", &warp.media2},
+		{telegramMedia2, "149.154.167.223:5222", &warp.media2},
+		{telegramMedia4, "149.154.165.120:80", &warp.media4},
+		{telegramMedia4, "149.154.166.120:443", &warp.media4},
+		{telegramMedia2, "149.154.167.222:444", nil},
+		{telegramMedia2, "149.154.167.224:443", nil},
+		{telegramMedia2, "149.154.166.120:443", nil},
+		{telegramMedia2, "example.com:443", nil},
+		{"venus.web.telegram.org", "149.154.167.41:443", nil},
+		{"vesta.web.telegram.org", "149.154.167.91:443", nil},
+		{"", "149.154.167.222:443", nil},
+	} {
+		dest := M.ParseSocksaddr(tc.addr)
+		if got := warp.fileRoute(tc.host, dest); got != tc.want {
+			t.Fatal(tc.addr, "file route mismatch")
+		}
+		for _, other := range []*telegramFallback{nil, {tag: "vless"}, {tag: "direct"}} {
+			if other.fileRoute(tc.host, dest) != nil {
+				t.Fatal("route leaked", tc.addr)
+			}
+		}
+	}
+}
+
+func TestTelegramFileRecoveryUsesFreshConnection(t *testing.T) {
+	var log bytes.Buffer
+	original := &tgTestDialer{dial: func(context.Context, string) (net.Conn, error) {
+		t.Fatal("unexpected direct/WS dial")
+		return nil, io.EOF
+	}}
+	a, b := net.Pipe()
+	defer b.Close()
+	backup := &tgTestDialer{dial: func(context.Context, string) (net.Conn, error) { return a, nil }}
+	f := &telegramFallback{tag: "warp", dialer: backup, signal: &serverSignal{out: &log}}
+	d := &telegramDialer{Dialer: original, host: telegramMedia2, fallback: f}
+	f.media2.observe("media_stalled")
+	if f.media4.recovery() != "" {
+		t.Fatal("route leaked to another DC")
+	}
+	to := M.ParseSocksaddr("149.154.167.222:5222")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := d.DialContext(ctx, "tcp", to); !errors.Is(err, context.Canceled) || log.Len() != 0 || len(backup.calls) != 0 {
+		t.Fatal("cancelled attempt issued a dial", err)
+	}
+	c, err := d.DialContext(t.Context(), "tcp", to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if !slices.Equal(backup.calls, []string{to.String()}) || log.String() != "TELEGRAM 1 warp media_stalled trying\n" {
+		t.Fatal(backup.calls, log.String())
+	}
+	b.SetDeadline(time.Now().Add(time.Second))
+	go func() { _, _ = c.Write([]byte("new")) }()
+	got := make([]byte, 3)
+	if _, err := io.ReadFull(b, got); err != nil || string(got) != "new" {
+		t.Fatal("unexpected preamble or replay", err)
+	}
+	go func() { _, _ = b.Write([]byte("ack")) }()
+	if _, err := io.ReadFull(c, got); err != nil || string(got) != "ack" {
+		t.Fatal(err)
+	}
+	c.Close()
+	if log.String() != "TELEGRAM 1 warp media_stalled trying\nTELEGRAM 1 warp media_stalled reply\n" {
+		t.Fatal(log.String())
+	}
+}

@@ -36,10 +36,24 @@ func (f *telegramFallback) mediaPeer(to M.Socksaddr) bool {
 }
 
 type telegramFallback struct {
-	tag    string
-	dialer N.Dialer
-	signal *serverSignal
-	seq    atomic.Uint64
+	tag            string
+	dialer         N.Dialer
+	signal         *serverSignal
+	seq            atomic.Uint64
+	media2, media4 telegramFileRoute
+}
+
+func (f *telegramFallback) fileRoute(host string, to M.Socksaddr) *telegramFileRoute {
+	if f == nil || f.tag != "warp" || !telegramPort(to.Port) || !to.IsIP() || telegramEndpoint(to.Addr.String()) != host {
+		return nil
+	}
+	switch host {
+	case telegramMedia2:
+		return &f.media2
+	case telegramMedia4:
+		return &f.media4
+	}
+	return nil
 }
 
 // Only the connect phase is retried. In particular we never send the
@@ -70,6 +84,13 @@ func (f *telegramFallback) dial(ctx context.Context, direct N.Dialer, to M.Socks
 	if f.mediaPeer(to) || telegramMediaHost(telegramEndpoint(to.Addr.String())) {
 		reason = "media_" + reason
 	}
+	return f.backup(ctx, to, reason)
+}
+
+func (f *telegramFallback) backup(ctx context.Context, to M.Socksaddr, reason string) (net.Conn, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	id := f.seq.Add(1)
 	report := func(result string) {
 		s := f.signal
@@ -82,7 +103,7 @@ func (f *telegramFallback) dial(ctx context.Context, direct N.Dialer, to M.Socks
 		}
 	}
 	report("trying")
-	c, err = f.dialer.DialContext(ctx, "tcp", to)
+	c, err := f.dialer.DialContext(ctx, "tcp", to)
 	if err != nil {
 		report("failed")
 		return nil, err

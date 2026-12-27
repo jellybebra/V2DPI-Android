@@ -28,6 +28,9 @@ data class TelegramEvent(
                 "timeout" -> "Нет прямого ответа за 0,8 с"
                 "refused" -> "Сбой прямого подключения"
                 "media_timeout" -> "Файлы · Нет прямого ответа за 0,8 с"
+                "media_closed" -> if (route == Route.WARP) "Файлы · WebSocket закрылся дважды" else return previous
+                "media_stalled" -> if (route == Route.WARP) "Файлы · Загрузка прервалась на 3 с" else return previous
+                "media_silent" -> if (route == Route.WARP) "Файлы · WebSocket не ответил за 3 с" else return previous
                 "media_refused" -> "Файлы · Сбой прямого подключения"
                 else -> return previous
             }
@@ -36,7 +39,8 @@ data class TelegramEvent(
             // first. Keep only the current VPN session in memory.
             val index = previous.indexOfFirst { it.id == id }
             if (index >= 0) return previous.mapIndexed { i, event ->
-                if (i == index && event.result == TelegramResult.TRYING) event.copy(result = result) else event
+                if (i == index && event.route == route && event.reason == reason &&
+                    event.result == TelegramResult.TRYING) event.copy(result = result) else event
             }
             if (result != TelegramResult.TRYING && previous.size >= 8) return previous
             return listOf(TelegramEvent(id, now, route, reason, result)) + previous.take(7)

@@ -545,6 +545,24 @@ class ProfileTest {
         assertEquals(failed, TelegramEvent.receive(failed, "TELEGRAM 4 warp media_unknown trying", 1500))
     }
 
+    @Test fun telegramFileWatchReportsOnlyTheChosenWarpRoute() {
+        for ((key, text) in listOf(
+            "media_silent" to "Файлы · WebSocket не ответил за 3 с",
+            "media_closed" to "Файлы · WebSocket закрылся дважды",
+            "media_stalled" to "Файлы · Загрузка прервалась на 3 с",
+        )) {
+            val attempt = TelegramEvent.receive(emptyList(), "TELEGRAM 1 warp $key trying", 1000)
+            assertEquals(Route.WARP, attempt.single().route)
+            assertEquals(TelegramResult.TRYING, attempt.single().result)
+            assertEquals(text, attempt.single().reason)
+            assertEquals(attempt, TelegramEvent.receive(attempt, "TELEGRAM 1 vless $key reply", 1100))
+            assertEquals(attempt, TelegramEvent.receive(attempt, "TELEGRAM 1 vless timeout reply", 1100))
+            assertEquals(attempt, TelegramEvent.receive(attempt, "TELEGRAM 1 warp timeout reply", 1100))
+            assertEquals(TelegramResult.REPLY,
+                TelegramEvent.receive(attempt, "TELEGRAM 1 warp $key reply", 1200).single().result)
+        }
+    }
+
     @Test fun telegramEventsReflectRepliesInsteadOfSuccessfulLocalDials() {
         var records = emptyList<TelegramEvent>()
         fun record(input: String, time: Long = 1001L) {
