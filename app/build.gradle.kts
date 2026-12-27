@@ -29,6 +29,8 @@ android {
     buildTypes {
         debug { applicationIdSuffix = ".debug" }
         release {
+            // A Git worktree and a source ZIP must produce the same release metadata.
+            vcsInfo.include = false
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))

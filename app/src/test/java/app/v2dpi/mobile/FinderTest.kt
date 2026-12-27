@@ -80,6 +80,34 @@ class FinderTest {
         assertEquals(1,finderCandidates(listOf(listOf(node(1),secondId)),emptySet()).size)
     }
 
+    @Test fun readyAndPendingRowsStayDisjointAcrossLiveUpdates() {
+        val servers = (1..12).map(::node)
+        fun checkRows(frame: FinderState, count: Int) {
+            val rows = frame.ready + frame.pending
+            assertEquals(count, frame.ready.size)
+            assertEquals(servers.size, rows.size)
+            assertEquals(servers.map { it.id }.toSet(), rows.map { it.server.id }.toSet())
+            assertTrue(frame.pending.none { it.ready })
+            assertTrue(frame.ready.all { it.ready })
+        }
+        var state = FinderState(running = true, hits = servers.mapIndexed { i, server ->
+            val start = FinderHit.observe(server, null, ok, defaults, i, 0)!!
+            FinderHit.observe(server, start, ok, defaults, i, 15_000)!!
+        })
+        for ((i, server) in servers.withIndex()) {
+            val old = state
+            val hit = old.pending.first { it.server.id == server.id }
+            val ready = FinderHit.observe(server, hit, ok, defaults, i, 30_000)!!
+            state = old.copy(hits = listOf(ready) + (old.hits - hit))
+            // Both the old layout and the new layout may still be visible to Compose.
+            checkRows(old, i)
+            checkRows(state, i + 1)
+            assertEquals(1, old.pending.count { it.server.id == server.id })
+            assertEquals(0, state.pending.count { it.server.id == server.id })
+        }
+        assertTrue(state.copy(hits = emptyList()).pending.isEmpty())
+    }
+
     @Test fun onlyConsecutiveFreshMeasurementsInOneCountry() {
         fun sample(before: FinderHit?, t: Long, result: ExitCheck = ok, opts: FinderOptions = defaults) =
             FinderHit.observe(node(1),before,result,opts,7,t)

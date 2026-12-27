@@ -16,3 +16,7 @@ failed_change,CF,200,CA,off,1442
 three_routes,IP,200,RU,off,169
 three_routes,CF,200,RU,on,170
 three_routes,API,401,,,854
+after_scroll,IP,200,RU,off,245
+after_scroll,CF,200,RU,off,283
+after_scroll_17,IP,200,RU,off,177
+after_scroll_17,CF,200,RU,off,243

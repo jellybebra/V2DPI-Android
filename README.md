@@ -116,7 +116,7 @@ keytool -genkeypair -keystore "$V2DPI_SIGNING_DIR/release.p12" -storetype PKCS12
 ./scripts/package.sh
 ```
 
-Результат записывается в `app/build/outputs/apk/release/V2DPI-Android-arm64.apk`. Скрипт проверяет подпись и выравнивание APK. Для обновлений увеличивайте versionCode.
+Результат записывается в `app/build/outputs/apk/release/V2DPI-Android-arm64.apk`. Скрипт проверяет подпись и выравнивание APK. Для подписанной сборки скрипт отключает инкрементальную компиляцию Kotlin. Служебные сведения Git в APK не включаются. Для обновлений увеличивайте versionCode.
 
 ## Исходники и лицензии
 

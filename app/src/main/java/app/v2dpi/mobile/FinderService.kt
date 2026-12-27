@@ -21,7 +21,11 @@ data class FinderState(
     val hits: List<FinderHit> = emptyList(),
     val events: List<Pair<Long, String>> = emptyList(),
 ) {
-    val ready get() = hits.filter { it.ready }
+    // A server moves between sections when its third probe completes.
+    // Always split one immutable result list, even during a scroll.
+    private val sections = hits.partition { it.ready }
+    val ready get() = sections.first
+    val pending get() = sections.second
     fun event(text: String) = copy(events = (listOf(System.currentTimeMillis() to text) + events).take(30))
 }
 

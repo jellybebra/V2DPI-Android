@@ -66,14 +66,15 @@ private fun ResultCard(hit: FinderHit, saved: Boolean, now: Long, add: () -> Uni
 @Composable
 fun FinderPage(model: AppModel, profile: Profile, back: () -> Unit, settings: () -> Unit) {
     val context = LocalContext.current
-    val state by Finder.state.collectAsStateWithLifecycle()
+    // LazyColumn can request its item keys before the parent recomposes.
+    // Capture one value now so it cannot mix new ready rows with old pending rows.
+    val state = Finder.state.collectAsStateWithLifecycle().value
     val options = profile.finder
-    val pending = state.hits.filterNot { it.ready }
     val scope = rememberCoroutineScope()
     var confirm by remember { mutableStateOf<FinderHit?>(null) }
     var history by remember { mutableStateOf(false) }
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
-    LaunchedEffect(state.hits.isNotEmpty()) {
+    LaunchedEffect(state.hits) {
         while (state.hits.any { it.fresh(SystemClock.elapsedRealtime()) }) {
             now = SystemClock.elapsedRealtime()
             delay(1000)
@@ -127,9 +128,9 @@ fun FinderPage(model: AppModel, profile: Profile, back: () -> Unit, settings: ()
                     ResultCard(hit, hit.server.id in profile.library.byId, now) { confirm = hit }
                 }
             }
-            if (pending.isNotEmpty()) {
+            if (state.pending.isNotEmpty()) {
                 item { Section("Ожидают подтверждения") }
-                items(pending, key = { it.server.id }) { hit ->
+                items(state.pending, key = { it.server.id }) { hit ->
                     ResultCard(hit, false, now) {}
                 }
             }

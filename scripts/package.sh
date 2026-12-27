@@ -9,7 +9,9 @@ if [ ! -r "$identity/release.p12" ] || [ ! -r "$identity/password" ]; then
     echo "Missing signing key in $identity. See README.md." >&2
     exit 1
 fi
-./gradlew :app:assembleRelease
+# Compose can infer different stability flags when only a subset of files
+# is compiled. Keep incremental compilation for development builds only.
+./gradlew -Pkotlin.incremental=false :app:assembleRelease
 unsigned=app/build/outputs/apk/release/app-release-unsigned.apk
 "$tools/zipalign" -c -P 16 4 "$unsigned"
 "$tools/apksigner" sign --ks "$identity/release.p12" --ks-key-alias v2dpi-android \
