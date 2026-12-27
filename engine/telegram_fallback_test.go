@@ -27,6 +27,10 @@ func TestTelegramFallbackScope(t *testing.T) {
 		{"149.154.175.56:443", "udp", false},
 		{"149.154.175.56:5223", "tcp", false},
 		{"149.154.175.54:443", "tcp", false},
+		{"91.108.56.112:443", "tcp", false},
+		{"91.108.56.114:5222", "tcp", false},
+		{"91.108.56.113:80", "tcp", false},
+		{"91.108.56.113:443", "udp", false},
 		{"149.154.167.41:443", "tcp", false}, // no validated WS preamble
 		{telegramIngress, "tcp", false},
 		{"149.154.167.99:443", "tcp", false},
@@ -54,11 +58,39 @@ func TestTelegramFallbackScope(t *testing.T) {
 				t.Fatal(tt, err, direct.calls)
 			}
 			if tt.want {
-				if !slices.Equal(other.calls, []string{tt.dest}) || log.String() != "TELEGRAM 1 "+tag+" refused trying\nTELEGRAM 1 "+tag+" refused failed\n" {
+				if !slices.Equal(other.calls, []string{tt.dest}) || log.String() != "TELEGRAM 1 "+tag+" media_refused trying\nTELEGRAM 1 "+tag+" media_refused failed\n" {
 					t.Fatal(tt, other.calls, log.String())
 				}
 			} else if len(other.calls) != 0 || log.Len() != 0 {
 				t.Fatal("unrelated connection used reserve", tt)
+			}
+		}
+	}
+}
+
+func TestTelegramAdditionalFilePeerIsWarpOnly(t *testing.T) {
+	for _, dest := range []string{"91.108.56.113:443", "91.108.56.113:5222"} {
+		for _, mode := range []string{"direct", "warp", "vless"} {
+			original := &tgTestDialer{dial: func(context.Context, string) (net.Conn, error) {
+				return nil, os.ErrDeadlineExceeded
+			}}
+			backup := &tgTestDialer{dial: func(context.Context, string) (net.Conn, error) {
+				return nil, io.EOF
+			}}
+			d := &telegramDialer{Dialer: original}
+			if mode != "direct" {
+				d.fallback = &telegramFallback{tag: mode, dialer: backup, signal: new(serverSignal)}
+			}
+			_, err := d.DialContext(t.Context(), "tcp", M.ParseSocksaddr(dest))
+			if !slices.Equal(original.calls, []string{dest}) {
+				t.Fatal("original destination not tried first", original.calls)
+			}
+			if mode == "warp" {
+				if !errors.Is(err, io.EOF) || !slices.Equal(backup.calls, []string{dest}) {
+					t.Fatal("missing WARP retry on original port", dest, err, backup.calls)
+				}
+			} else if !errors.Is(err, os.ErrDeadlineExceeded) || len(backup.calls) != 0 {
+				t.Fatal("new file rule changed another route", mode, err, backup.calls)
 			}
 		}
 	}
@@ -117,7 +149,7 @@ func TestTelegramTimeoutAndReply(t *testing.T) {
 			t.Fatal(err)
 		}
 		_ = pipe.SetDeadline(time.Now().Add(2 * time.Second))
-		start := "TELEGRAM 1 warp timeout trying\n"
+		start := "TELEGRAM 1 warp media_timeout trying\n"
 		if log.String() != start {
 			t.Fatal("a local pipe is not a reply", log.String())
 		}
@@ -132,7 +164,7 @@ func TestTelegramTimeoutAndReply(t *testing.T) {
 		}
 		c.Close()
 		server.Close()
-		if log.String() != start+"TELEGRAM 1 warp timeout "+result+"\n" {
+		if log.String() != start+"TELEGRAM 1 warp media_timeout "+result+"\n" {
 			t.Fatal(log.String())
 		}
 	}

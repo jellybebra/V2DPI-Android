@@ -57,8 +57,13 @@ func TestTelegramMarkerAndDestination(t *testing.T) {
 		"149.154.167.40":  "",
 		"149.154.167.99":  "",
 		"149.154.175.50":  "",
+		"91.108.56.113":   "",
 		"192.0.2.1":       "",
 	} {
+		wantMedia := want == "venus-1.web.telegram.org" || want == "vesta-1.web.telegram.org"
+		if telegramMediaHost(telegramEndpoint(ip)) != wantMedia {
+			t.Fatalf("wrong media framing scope for %s", ip)
+		}
 		for _, tag := range []byte{0xef, 0xee, 0xdd} {
 			p := testTransportHeader(tag)
 			original := bytes.Clone(p)
@@ -221,16 +226,54 @@ func TestVerifiedTelegramStream(t *testing.T) {
 
 type tgRecorder struct {
 	net.Conn
-	frames [][]byte
-	short  bool
+	frames  [][]byte
+	short   bool
+	shortAt int
 }
 
 func (w *tgRecorder) Write(p []byte) (int, error) {
-	if w.short {
+	if w.short || len(w.frames)+1 == w.shortAt {
 		return 1, nil
 	}
 	w.frames = append(w.frames, bytes.Clone(p))
 	return len(p), nil
+}
+
+func TestTelegramMediaBatches(t *testing.T) {
+	r := new(tgRecorder)
+	c := &telegramStream{Conn: r, media: true}
+	h := testTransportHeader(0xef)
+	for _, size := range []int{3221, 0, 64, 81, 128, 129, 400, 2048, 2049, 4461, 15272, 32768, 65536} {
+		p := make([]byte, size)
+		for i := range p {
+			p[i] = byte(i)
+		}
+		first := !c.started
+		if first {
+			p = append(bytes.Clone(h), p...)
+		}
+		r.frames = nil
+		n, err := c.Write(p)
+		if err != nil || n != len(p) || !bytes.Equal(p, bytes.Join(r.frames, nil)) {
+			t.Fatalf("batch %d changed: wrote %d bytes, %v", size, n, err)
+		}
+		if first && !bytes.Equal(r.frames[0], h) {
+			t.Fatal("preamble must occupy its own frame")
+		}
+		for _, frame := range r.frames {
+			if len(frame) == 0 || (size <= 32768 && len(frame) > 128) {
+				t.Fatalf("batch %d has a %d-byte frame", size, len(frame))
+			}
+		}
+		if size > 32768 && len(r.frames) != 1 {
+			t.Fatal("large upload was reframed")
+		}
+	}
+	r.frames = nil
+	r.shortAt = 3
+	if n, err := c.Write(make([]byte, 4461)); n != 257 || !errors.Is(err, io.ErrShortWrite) {
+		t.Fatalf("short write mid-batch: %d bytes, %v", n, err)
+	}
 }
 
 func TestTelegramFramesAndConcurrentWrites(t *testing.T) {

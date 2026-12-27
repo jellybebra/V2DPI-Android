@@ -531,6 +531,20 @@ class ProfileTest {
         }
     }
 
+    @Test fun telegramHistorySeparatesFileAndChatRetries() {
+        var records = TelegramEvent.receive(emptyList(), "TELEGRAM 1 warp timeout trying", 1000)
+        records = TelegramEvent.receive(records, "TELEGRAM 2 warp media_timeout trying", 1000)
+        records = TelegramEvent.receive(records, "TELEGRAM 2 warp media_timeout reply", 1100)
+        records = TelegramEvent.receive(records, "TELEGRAM 1 warp timeout reply", 1200)
+        assertEquals(2, TelegramEvent.recent(records).size)
+        assertEquals("Файлы · Нет прямого ответа за 0,8 с", records.first().reason)
+        assertEquals("Нет прямого ответа за 0,8 с", records.last().reason)
+        assertTrue(records.all { it.result == TelegramResult.REPLY })
+        val failed = TelegramEvent.receive(records, "TELEGRAM 3 warp media_refused failed", 1300)
+        assertEquals("Файлы · Сбой прямого подключения", failed.first().reason)
+        assertEquals(failed, TelegramEvent.receive(failed, "TELEGRAM 4 warp media_unknown trying", 1500))
+    }
+
     @Test fun telegramEventsReflectRepliesInsteadOfSuccessfulLocalDials() {
         var records = emptyList<TelegramEvent>()
         fun record(input: String, time: Long = 1001L) {

@@ -27,6 +27,8 @@ data class TelegramEvent(
             val reason = when (fields[3]) {
                 "timeout" -> "Нет прямого ответа за 0,8 с"
                 "refused" -> "Сбой прямого подключения"
+                "media_timeout" -> "Файлы · Нет прямого ответа за 0,8 с"
+                "media_refused" -> "Файлы · Сбой прямого подключения"
                 else -> return previous
             }
             val result = TelegramResult.entries.find { it.name.equals(fields[4], ignoreCase = true) } ?: return previous

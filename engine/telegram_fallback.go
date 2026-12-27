@@ -19,15 +19,18 @@ func telegramPort(port uint16) bool {
 	return port == 80 || port == 443 || port == 5222
 }
 
-// Only these two non-WS peers timed out in the native playback test.
-// Do not treat other hosts on Telegram's networks as media servers.
-func telegramMediaPeer(to M.Socksaddr) bool {
+// Only peers seen timing out during native playback are eligible. The
+// additional file peer was verified on WARP only. Keep the existing scope
+// for VLESS and leave even adjacent addresses on their original route.
+func (f *telegramFallback) mediaPeer(to M.Socksaddr) bool {
 	if !telegramPort(to.Port) || !to.IsIP() {
 		return false
 	}
 	switch to.Addr.String() {
 	case "149.154.175.53", "149.154.175.56":
 		return true
+	case "91.108.56.113":
+		return f.tag == "warp" && (to.Port == 443 || to.Port == 5222)
 	}
 	return false
 }
@@ -63,6 +66,9 @@ func (f *telegramFallback) dial(ctx context.Context, direct N.Dialer, to M.Socks
 	reason := "refused"
 	if timeout {
 		reason = "timeout"
+	}
+	if f.mediaPeer(to) || telegramMediaHost(telegramEndpoint(to.Addr.String())) {
+		reason = "media_" + reason
 	}
 	id := f.seq.Add(1)
 	report := func(result string) {

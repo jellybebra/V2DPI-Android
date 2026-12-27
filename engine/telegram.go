@@ -24,7 +24,11 @@ import (
 	"golang.org/x/net/websocket"
 )
 
-const telegramIngress = "149.154.167.220:443"
+const (
+	telegramIngress = "149.154.167.220:443"
+	telegramMedia2  = "venus-1.web.telegram.org"
+	telegramMedia4  = "vesta-1.web.telegram.org"
+)
 
 // The Android client opens TCP sockets to data centre IPs. A domain-only
 // rule cannot match them. No local proxy port or change to Telegram settings.
@@ -110,11 +114,15 @@ func telegramEndpoint(addr string) string {
 	case "149.154.167.91", "149.154.167.92":
 		return "vesta.web.telegram.org"
 	case "149.154.167.222", "149.154.167.223":
-		return "venus-1.web.telegram.org"
+		return telegramMedia2
 	case "149.154.165.120", "149.154.166.120":
-		return "vesta-1.web.telegram.org"
+		return telegramMedia4
 	}
 	return ""
+}
+
+func telegramMediaHost(host string) bool {
+	return host == telegramMedia2 || host == telegramMedia4
 }
 
 func (t *telegram) NewConnection(ctx context.Context, c net.Conn, md adapter.InboundContext, close N.CloseHandlerFunc) {
@@ -122,7 +130,7 @@ func (t *telegram) NewConnection(ctx context.Context, c net.Conn, md adapter.Inb
 	addr := md.Destination.Addr.String()
 	if md.Protocol == "tls" && md.Destination.Port == 443 && addr == "149.154.167.99" && isTelegramSite(md.Domain) {
 		d = &telegramSiteDialer{t.Outbound}
-	} else if t.fallback != nil && md.Protocol == "" && md.Domain == "" && telegramMediaPeer(md.Destination) {
+	} else if t.fallback != nil && md.Protocol == "" && md.Domain == "" && t.fallback.mediaPeer(md.Destination) {
 		d = &telegramDialer{Dialer: t.Outbound, fallback: t.fallback}
 	} else if md.Protocol == "" && telegramEndpoint(addr) != "" &&
 		c.SetReadDeadline(time.Now().Add(time.Second)) == nil {
@@ -187,7 +195,7 @@ func (d *telegramDialer) DialContext(ctx context.Context, network string, to M.S
 	// No application bytes have been sent yet. Never replay a message on
 	// another connection once the manager has begun relaying.
 	if d.fallback != nil && network == "tcp" &&
-		(telegramMediaPeer(to) || (telegramPort(to.Port) && d.host != "" && telegramEndpoint(to.Addr.String()) == d.host)) {
+		(d.fallback.mediaPeer(to) || (telegramPort(to.Port) && d.host != "" && telegramEndpoint(to.Addr.String()) == d.host)) {
 		return d.fallback.dial(ctx, d.Dialer, to)
 	}
 	return d.Dialer.DialContext(ctx, network, to)
@@ -230,7 +238,7 @@ func upgradeTelegram(ctx context.Context, raw net.Conn, cfg *websocket.Config, t
 		return nil, err
 	}
 	stream.PayloadType = websocket.BinaryFrame
-	return &telegramStream{Conn: stream, raw: raw}, nil
+	return &telegramStream{Conn: stream, raw: raw, media: telegramMediaHost(tc.ServerName)}, nil
 }
 
 // Disconnect immediately on network handover, including a stalled writer.
@@ -239,40 +247,38 @@ type telegramStream struct {
 	raw     net.Conn
 	writeMu sync.Mutex
 	started bool
+	media   bool
 }
 
 func (c *telegramStream) Close() error { return c.raw.Close() }
 
-// Keep the transport preamble intact. Frame short requests the same way
-// throughout a session: switching back after 12 writes stalled later requests
-// while files were downloading. Large upload chunks need no artificial delay.
+// The native client batches many file requests in one write. Sending just
+// the first 128 bytes separately left the rest of the batch in one large
+// frame. Keep the 64-byte preamble intact and bound every frame of a media
+// request batch. Chat framing, incoming files and other transports are unchanged.
 func (c *telegramStream) Write(p []byte) (int, error) {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
-	if len(p) == 0 {
-		return 0, nil
-	}
-	cut := 0
-	if !c.started {
-		c.started = true
-		if len(p) > 64 {
-			cut = 64
+	sent := 0
+	for sent < len(p) {
+		size := len(p) - sent
+		switch {
+		case !c.started:
+			c.started = true
+			size = min(64, size)
+		case c.media && len(p) > 128 && len(p) <= 32<<10:
+			size = min(128, size)
+		case sent == 0 && size > 80 && size <= 2048:
+			size = min(128, size/2)
 		}
-	} else if len(p) > 80 && len(p) <= 2048 {
-		cut = min(128, len(p)/2)
-	}
-	if cut > 0 {
-		n, err := c.Conn.Write(p[:cut])
+		n, err := c.Conn.Write(p[sent : sent+size])
+		sent += n
 		if err != nil {
-			return n, err
+			return sent, err
 		}
-		if n != cut {
-			return n, io.ErrShortWrite
+		if n != size {
+			return sent, io.ErrShortWrite
 		}
 	}
-	n, err := c.Conn.Write(p[cut:])
-	if err == nil && n+cut != len(p) {
-		err = io.ErrShortWrite
-	}
-	return n + cut, err
+	return sent, nil
 }
