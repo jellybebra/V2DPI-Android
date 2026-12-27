@@ -18,6 +18,7 @@ type meter struct {
 	up, down           atomic.Int64
 	direct, dpi, vless atomic.Int64
 	warp, proton       atomic.Int64
+	telegram           *telegramFallback
 }
 
 func (m *meter) count(out adapter.Outbound) {
@@ -56,5 +57,22 @@ func (m *meter) CountReverse(n int)            { m.down.Add(int64(n)) }
 func (m *meter) FlowEstablished()              {}
 func (m *meter) CloseFlow(tun.FlowCloseReason) {}
 func (m *meter) line() string {
-	return fmt.Sprintf("STATS %d %d %d %d %d %d %d", m.down.Load(), m.up.Load(), m.direct.Load(), m.dpi.Load(), m.vless.Load(), m.warp.Load(), m.proton.Load())
+	// Routing is tracked before Telegram tries to connect. Each TCP stream
+	// that switched to a reserve belongs to that route exactly once.
+	var switched int64
+	if m.telegram != nil {
+		switched = int64(m.telegram.seq.Load())
+	}
+	dpi, vless, warp := m.dpi.Load(), m.vless.Load(), m.warp.Load()
+	if switched > 0 {
+		switched = min(switched, dpi)
+		switch m.telegram.tag {
+		case "warp":
+			warp += switched
+		case "vless":
+			vless += switched
+		}
+		dpi -= switched
+	}
+	return fmt.Sprintf("STATS %d %d %d %d %d %d %d", m.down.Load(), m.up.Load(), m.direct.Load(), dpi, vless, warp, m.proton.Load())
 }

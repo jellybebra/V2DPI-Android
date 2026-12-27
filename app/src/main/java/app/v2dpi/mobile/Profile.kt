@@ -95,8 +95,10 @@ data class Profile(
     val proton: ProtonAccount? = null,
     val otherProton: List<ProtonAccount> = emptyList(),
     val finder: FinderOptions = FinderOptions(),
+    val telegramFallback: Route = Route.DIRECT,
 ) {
     init {
+        require(telegramFallback in setOf(Route.DIRECT, Route.WARP, Route.VLESS))
         require(otherProton.size < 32 && (proton != null || otherProton.isEmpty()))
         require(otherProton.all { it.selected == null })
         require(protonFiles.distinct().size == protonFiles.size)
@@ -142,18 +144,28 @@ data class Profile(
         return mode in routes.values || mode in custom.values ||
             (mode == Route.VLESS && Catalog.foreign.any { it !in routes })
     }
-    fun usesServer() = configured(Route.VLESS) && requested(Route.VLESS)
+    // This is a preference of the WebSocket transport, not a rule for the
+    // entire service. Switching it must not activate unrelated custom rules.
+    val telegramTunnel: Route? get() = telegramFallback.takeIf {
+        it.tunnel && configured(it) && fullRoute == null &&
+            (preset != Preset.CUSTOM || (routes["telegram"] ?: Route.DPI) == Route.DPI)
+    }
+
+    fun usesServer() = configured(Route.VLESS) && (requested(Route.VLESS) || telegramTunnel == Route.VLESS)
     fun usesProton() = configured(Route.PROTON) && requested(Route.PROTON)
-    fun usesWarp() = configured(Route.WARP) && (requested(Route.WARP) || usesProton())
+    fun usesWarp() = configured(Route.WARP) && (requested(Route.WARP) || usesProton() || telegramTunnel == Route.WARP)
 
     fun foreignProton(): Profile {
         require(configured(Route.PROTON))
         return copy(preset = Preset.CUSTOM, routes = routes + Catalog.foreign.associateWith { Route.PROTON })
     }
-    fun hasRules() = custom.isNotEmpty() || routes.isNotEmpty()
+    fun hasRules() = custom.isNotEmpty() || routes.isNotEmpty() || telegramFallback != Route.DIRECT
     // A missing server must not turn a private route into an ordinary connection.
     fun withLibrary(value: ServerLibrary) = copy(library = value,
+        telegramFallback = if (telegramFallback == Route.VLESS && value.nodes.isEmpty()) Route.DIRECT else telegramFallback,
         preset = if (allVless && value.nodes.isEmpty()) Preset.BUILTIN else preset)
+    fun withoutWarp() = copy(warp = null,
+        telegramFallback = if (telegramFallback == Route.WARP) Route.DIRECT else telegramFallback)
     fun clearServer() = withLibrary(ServerLibrary())
 
     fun sameConnection(other: Profile): Boolean {
@@ -171,6 +183,7 @@ data class Profile(
         warp?.let { put("warp", it.json()) }
         proton?.let { put("proton", it.json()) }
         put("finder", finder.json())
+        if (telegramFallback != Route.DIRECT) put("telegramFallback", telegramFallback.name)
         put("protonFiles", JSONArray(otherProton.map { it.json() }))
         put("routes", JSONObject(routes.mapValues { it.value.name }))
         put("custom", JSONObject(custom.mapValues { it.value.name }))
@@ -206,6 +219,7 @@ data class Profile(
                     List(files.length()) { ProtonAccount.decode(files.getJSONObject(it)) }
                 }.orEmpty(),
                 obj.optJSONObject("finder")?.let(FinderOptions::decode) ?: FinderOptions(),
+                Route.valueOf(obj.optString("telegramFallback", Route.DIRECT.name)),
             ).also {
                 it.fullRoute?.let { mode -> require(it.configured(mode)) }
                 require(it.custom.size <= CUSTOM_LIMIT && it.custom.keys.all { s -> domain(s) == s })

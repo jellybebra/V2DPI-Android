@@ -64,7 +64,7 @@ class ProviderActions(
         commit { p ->
             if (p.fullRoute == mode || (mode == Route.WARP && p.fullRoute == Route.PROTON))
                 throw LinkError("Сначала выберите другой профиль")
-            if (mode == Route.WARP) p.copy(warp = null) else p.copy(proton = null, otherProton = emptyList())
+            if (mode == Route.WARP) p.withoutWarp() else p.copy(proton = null, otherProton = emptyList())
         }
         if (mode == Route.WARP) warpStatus.value = null
         results.value = emptyMap()

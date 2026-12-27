@@ -1,5 +1,47 @@
 package app.v2dpi.mobile
 
+enum class TelegramResult(val label: String) {
+    TRYING("Подключение…"), REPLY("Получен ответ"),
+    FAILED("Ошибка подключения"), CLOSED("Закрыто без ответа")
+}
+
+data class TelegramEvent(
+    val id: Long, val at: Long, val route: Route, val reason: String, val result: TelegramResult,
+) {
+    companion object {
+        fun recent(events: List<TelegramEvent>): List<TelegramEvent> = events.distinctBy {
+            // Parallel sockets often complete in one burst. Keep different
+            // outcomes and causes visible even if the timestamps match.
+            listOf(it.at / 1000, it.route, it.reason, it.result)
+        }
+
+        fun receive(previous: List<TelegramEvent>, line: String, now: Long): List<TelegramEvent> {
+            val fields = line.split(' ')
+            if (fields.size != 5 || fields[0] != "TELEGRAM") return previous
+            val id = fields[1].toLongOrNull()?.takeIf { it > 0 } ?: return previous
+            val route = when (fields[2]) {
+                "warp" -> Route.WARP
+                "vless" -> Route.VLESS
+                else -> return previous
+            }
+            val reason = when (fields[3]) {
+                "timeout" -> "Нет прямого ответа за 0,8 с"
+                "refused" -> "Сбой прямого подключения"
+                else -> return previous
+            }
+            val result = TelegramResult.entries.find { it.name.equals(fields[4], ignoreCase = true) } ?: return previous
+            // A reply updates its own attempt even if another socket opened
+            // first. Keep only the current VPN session in memory.
+            val index = previous.indexOfFirst { it.id == id }
+            if (index >= 0) return previous.mapIndexed { i, event ->
+                if (i == index && event.result == TelegramResult.TRYING) event.copy(result = result) else event
+            }
+            if (result != TelegramResult.TRYING && previous.size >= 8) return previous
+            return listOf(TelegramEvent(id, now, route, reason, result)) + previous.take(7)
+        }
+    }
+}
+
 enum class Health { WAIT, HTTPS, DNS, OK }
 
 data class Probe(val millis: Int, val health: Health, val at: Long) {

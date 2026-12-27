@@ -36,7 +36,7 @@ func build(raw []byte, p *platform, signals *serverSignal) (*box.Box, error) {
 	out := outbound.NewRegistry()
 	direct.RegisterOutbound(out)
 	outbound.Register[option.DirectOutboundOptions](out, "mobile", newMobile)
-	outbound.Register[option.DirectOutboundOptions](out, "telegram-ws", newTelegram)
+	outbound.Register[telegramOptions](out, "telegram-ws", signals.newTelegram)
 	outbound.Register[serverOptions](out, "vless", signals.create)
 	outbound.Register[priorityOptions](out, "priority", signals.newPriority)
 	outbound.Register[warpOptions](out, "warp", newWarp)
@@ -134,6 +134,11 @@ func run() error {
 	}
 	defer p.bridge.Close()
 	var totals meter
+	if out, ok := instance.Outbound().Outbound("telegram-ws"); ok {
+		if tg, ok := out.(*telegram); ok {
+			totals.telegram = tg.fallback
+		}
+	}
 	instance.Router().AppendTracker(&totals)
 	if err = instance.Start(); err != nil {
 		return fmt.Errorf("start: %w", err)

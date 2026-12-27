@@ -477,6 +477,86 @@ class ProfileTest {
         assertFalse(Result("TLS", 4200).ok)
     }
 
+    @Test fun telegramReserveKeepsTheWholeServiceAndAllOtherRulesUnchanged() {
+        val baseline = providerFixture().copy(library = ServerLibrary(parseServer(reality)),
+            routes = mapOf("youtube" to Route.VLESS), custom = mapOf("example.net" to Route.WARP))
+        fun tg(config: JSONObject) = config.getJSONArray("outbounds").let { arr ->
+            (0 until arr.length()).map(arr::getJSONObject).single { it.getString("tag") == "telegram-ws" }
+        }
+        val before = JSONObject(networkOptions(baseline, catalog))
+        assertFalse(tg(before).has("fallback"))
+        assertEquals(Route.DIRECT, Profile.decode(baseline.encode()).telegramFallback)
+        assertFalse(baseline.usesWarp())
+        for (choice in listOf(Route.VLESS, Route.WARP)) {
+            val active = baseline.copy(telegramFallback = choice)
+            val saved = Profile.decode(active.encode())
+            assertEquals(choice, saved.telegramFallback)
+            assertTrue(active.sameConnection(saved))
+            assertEquals(networkOptions(active, catalog), networkOptions(saved, catalog))
+            assertFalse(baseline.sameConnection(active))
+            assertEquals(Preset.BUILTIN, active.preset)
+            assertEquals(Route.DPI, active.route(catalog.byId.getValue("youtube")))
+            assertEquals(Route.DPI, active.route(catalog.byId.getValue("telegram")))
+            val after = JSONObject(networkOptions(active, catalog))
+            assertEquals(choice.tag, tg(after).getString("fallback"))
+            assertEquals(before.getJSONObject("route").toString(), after.getJSONObject("route").toString())
+            assertEquals(before.getJSONObject("dns").toString(), after.getJSONObject("dns").toString())
+            assertEquals(choice == Route.WARP, active.usesWarp())
+            val remove = if (choice == Route.VLESS) active.clearServer() else active.withoutWarp()
+            assertEquals(Route.DIRECT, remove.telegramFallback)
+            assertFalse(tg(JSONObject(networkOptions(remove, catalog))).has("fallback"))
+            for (route in listOf(Route.DIRECT, Route.WARP, Route.VLESS, Route.PROTON)) {
+                val specific = active.copy(preset = Preset.CUSTOM, routes = mapOf("telegram" to route))
+                assertNull(specific.telegramTunnel)
+                assertFalse(networkOptions(specific, catalog).contains("telegram-ws"))
+                assertEquals(choice, specific.copy(routes = emptyMap()).telegramTunnel)
+            }
+            for (preset in listOf(Preset.FULL, Preset.WARP, Preset.PROTON)) {
+                val full = active.copy(preset = preset)
+                assertNull(full.telegramTunnel)
+                assertEquals(networkOptions(baseline.copy(preset = preset), catalog), networkOptions(full, catalog))
+            }
+            val missing = Profile(telegramFallback = choice)
+            assertNull(missing.telegramTunnel)
+            assertEquals(networkOptions(Profile(), catalog), networkOptions(missing, catalog))
+        }
+        val isolated = baseline.copy(preset = Preset.CUSTOM, custom = emptyMap(),
+            routes = Catalog.foreign.associateWith { Route.DIRECT })
+        assertFalse(isolated.usesServer())
+        val reserve = isolated.copy(telegramFallback = Route.VLESS)
+        assertTrue(reserve.usesServer())
+        assertEquals("vless", tg(JSONObject(networkOptions(reserve, catalog))).getString("fallback"))
+        for (bad in listOf(Route.DPI, Route.PROTON)) {
+            assertTrue(runCatching { baseline.copy(telegramFallback = bad) }.isFailure)
+        }
+    }
+
+    @Test fun telegramEventsReflectRepliesInsteadOfSuccessfulLocalDials() {
+        var records = emptyList<TelegramEvent>()
+        fun record(input: String, time: Long = 1001L) {
+            records = TelegramEvent.receive(records, "TELEGRAM $input", time)
+        }
+        for (bad in listOf("1 warp address trying", "1 other timeout trying", "1 warp timeout reply extra",
+            "x warp timeout reply", "0 vless refused trying", "1 warp timeout garbage")) record(bad)
+        assertTrue(records.isEmpty())
+        record("1 warp timeout trying")
+        record("2 warp timeout trying")
+        record("1 warp timeout reply")
+        assertEquals(listOf(TelegramResult.TRYING, TelegramResult.REPLY), records.map { it.result })
+        assertEquals(2, TelegramEvent.recent(records).size)
+        record("2 warp timeout reply")
+        assertEquals(1, TelegramEvent.recent(records).size)
+        record("2 warp timeout closed")
+        assertEquals(TelegramResult.REPLY, records.first().result)
+        record("3 vless refused failed", 2100)
+        assertEquals(2, TelegramEvent.recent(records).size)
+        for (i in 4..20) record("$i warp timeout trying", 1000L * i)
+        record("1 warp timeout reply")
+        assertEquals(8, records.size)
+        assertEquals(20L, records.first().id)
+        assertEquals(13L, records.last().id)
+    }
+
     @Test fun writeEngineFixtures() {
         val dir = File("build/engine-fixtures").apply { mkdirs() }
         val server = parseServer(reality)
@@ -497,6 +577,10 @@ class ProfileTest {
             Profile(library = auto),
             Profile(library = auto, preset = Preset.FULL))
         File(dir, "11.json").writeText(probeOptions(auto.order, Resolver.AUTO))
+        val reserves = listOf(providerFixture().copy(telegramFallback = Route.WARP),
+            Profile(library = ServerLibrary(server), telegramFallback = Route.VLESS),
+            Profile(library = auto, telegramFallback = Route.VLESS))
+        for ((i, profile) in reserves.withIndex()) File(dir, "${17+i}.json").writeText(networkOptions(profile, catalog))
         for ((i, profile) in cases.withIndex()) File(dir, "$i.json").writeText(networkOptions(profile, catalog))
     }
 }

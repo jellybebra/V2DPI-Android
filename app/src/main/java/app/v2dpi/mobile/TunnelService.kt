@@ -22,6 +22,7 @@ data class Status(
     val phase: Phase = Phase.Down, val started: Long = 0,
     val problem: String? = null, val serverFailed: Boolean = false,
     val pool: PoolState = PoolState(), val members: List<PoolMember> = emptyList(),
+    val telegram: List<TelegramEvent> = emptyList(),
 )
 data class Totals(
     val download: Long = 0, val upload: Long = 0,
@@ -241,6 +242,10 @@ class TunnelService : VpnService() {
                                     reportPool(id, line)
                                     continue
                                 }
+                                if (line.startsWith("TELEGRAM ")) {
+                                    reportTelegram(id, line)
+                                    continue
+                                }
                                 if (line.startsWith("EXIT ")) {
                                     val fields = line.split(' ')
                                     Tunnel.exitResponses.tryEmit(fields[1].toLong() to ExitCheck.parse(fields.drop(2)))
@@ -267,6 +272,16 @@ class TunnelService : VpnService() {
                 val notifications = getSystemService(NotificationManager::class.java)
                 if (id == request && notifications.areNotificationsEnabled()) {
                     notifications.notify(ID, notification(if (failed) "Нет связи с VLESS" else "Подключено"))
+                }
+            }
+        }
+
+        private fun reportTelegram(id: Int, line: String) {
+            worker.launch {
+                if (id != request || running !== this@Session) return@launch
+                Tunnel.state.update {
+                    if (id != request || it.phase != Phase.Up) it
+                    else it.copy(telegram = TelegramEvent.receive(it.telegram, line, System.currentTimeMillis()))
                 }
             }
         }

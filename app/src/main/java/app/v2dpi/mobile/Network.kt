@@ -181,7 +181,9 @@ fun networkOptions(profile: Profile, catalog: Catalog): String {
             if (route == Route.DPI) {
                 val networks = services.firstOrNull { it.id == "telegram" }?.networks.orEmpty()
                 if (networks.isNotEmpty()) {
-                    outbounds.put(obj("type" to "telegram-ws", "tag" to "telegram-ws"))
+                    val telegram = obj("type" to "telegram-ws", "tag" to "telegram-ws")
+                    profile.telegramTunnel?.let { telegram.put("fallback", it.tag) }
+                    outbounds.put(telegram)
                     rules.put(obj("ip_cidr" to networks, "port" to listOf(80, 443, 5222),
                         "network" to "tcp", "action" to "route", "outbound" to "telegram-ws"))
                 }

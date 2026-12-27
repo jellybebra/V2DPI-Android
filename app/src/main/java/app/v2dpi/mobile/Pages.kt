@@ -84,17 +84,20 @@ private fun RuleRow(key: String, title: String, route: Route, profile: Profile, 
     val label = when {
         waiting && route == Route.PROTON && profile.proton == null -> "Нужен .conf"
         waiting -> if (route == Route.VLESS) "Нужен VLESS" else "Нужен WARP"
-        key == "telegram" && route == Route.DPI -> "WebSocket"
+        key == "telegram" && route == Route.DPI ->
+            profile.telegramTunnel?.let { "WebSocket → ${it.label}" } ?: "WebSocket"
         else -> route.label
     }
     Row(Modifier.clickable(role = Role.Button, onClick = onClick).fillMaxWidth()
         .padding(horizontal = 15.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
         Brand(key)
         Spacer(Modifier.width(12.dp))
-        Line(title, 15, FontWeight.Bold, modifier = Modifier.weight(1f), lines = 2)
-        Spacer(Modifier.width(5.dp))
-        Line(label, 12, FontWeight.SemiBold, color,
-            Modifier.background(paint.well, RoundedCornerShape(10.dp)).padding(horizontal = 9.dp, vertical = 6.dp))
+        FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+            Line(title, 15, FontWeight.Bold, modifier = Modifier.padding(end = 5.dp), lines = 2)
+            Line(label, 12, FontWeight.SemiBold, color,
+                Modifier.background(paint.well, RoundedCornerShape(10.dp)).padding(horizontal = 9.dp, vertical = 6.dp))
+        }
         Spacer(Modifier.width(6.dp))
         Mark(Glyph.Arrow, paint.dim, 14.dp, 2.2f)
     }

@@ -13,13 +13,18 @@ import androidx.core.view.WindowCompat
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 @Composable
 fun Choice(label: String, hint: String, chosen: Boolean, glyph: Glyph? = null,
-           color: androidx.compose.ui.graphics.Color = paint.primary, action: () -> Unit) {
+           color: androidx.compose.ui.graphics.Color = paint.primary,
+           grouped: Boolean = false, action: () -> Unit) {
     val p = paint
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
-        .background(if (chosen) color.copy(.09f) else p.card)
+        .then(if (grouped) Modifier else Modifier.background(if (chosen) color.copy(.09f) else p.card))
         .clickable(role = Role.RadioButton, onClick = action).semantics { selected = chosen }
         .padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
         if (glyph != null) {
@@ -37,17 +42,32 @@ fun Choice(label: String, hint: String, chosen: Boolean, glyph: Glyph? = null,
 }
 
 @Composable
-fun RouteChoices(selected: Route, profile: Profile, service: Service? = null, change: (Route) -> Unit) {
+fun RouteChoices(selected: Route, profile: Profile, service: Service? = null,
+                 reserve: (() -> Unit)? = null, change: (Route) -> Unit) {
     val hint = when {
         service?.id == "linkedin" -> "Для www — резервный узел linkedin.com. Файлы static.licdn.com идут напрямую."
         service?.id == "steam" -> "Только магазин. Игры и загрузки идут напрямую."
-        service?.id == "telegram" -> "MTProto для DC2 и DC4. Остальные подключения напрямую."
+        service?.id == "telegram" -> "Чаты и файлы в DC2 и DC4"
         service != null && service.directInDpi.isNotEmpty() ->
             "Напрямую для " + service.directInDpi.joinToString()
         else -> "Прямое соединение с обработкой TLS"
     }
-    Choice(if (service?.id == "telegram") "WebSocket" else "Обход DPI", hint,
-        selected == Route.DPI, Glyph.Bolt, paint.primary) { change(Route.DPI) }
+    val showReserve = service?.id == "telegram" && selected == Route.DPI && reserve != null
+    Column(if (showReserve) Modifier.clip(RoundedCornerShape(18.dp)).background(paint.primary.copy(.09f)) else Modifier) {
+        Choice(if (service?.id == "telegram") "WebSocket" else "Обход DPI", hint,
+            selected == Route.DPI, Glyph.Bolt, paint.primary, grouped = showReserve) { change(Route.DPI) }
+        if (showReserve) {
+            HorizontalDivider(Modifier.padding(start = 69.dp, end = 16.dp), color = paint.dim.copy(.20f))
+            Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = requireNotNull(reserve))
+                .heightIn(min = 48.dp).padding(start = 69.dp, end = 16.dp, top = 7.dp, bottom = 9.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Line("Резерв", 15, FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                Line(profile.telegramFallback.label, 14, FontWeight.SemiBold, paint.primary)
+                Spacer(Modifier.width(8.dp))
+                Mark(Glyph.Arrow, paint.primary, 16.dp, 2f)
+            }
+        }
+    }
     Choice("VLESS", when {
         profile.server != null -> "Через ваш сервер"
         selected == Route.VLESS -> "Без сервера доступа нет. Нажмите, чтобы добавить сервер."
@@ -62,10 +82,41 @@ fun RouteChoices(selected: Route, profile: Profile, service: Service? = null, ch
         selected == Route.DIRECT, Glyph.Globe, paint.faint) { change(Route.DIRECT) }
 }
 
+@Composable
+private fun TelegramReserve(profile: Profile, choose: (Route) -> Unit) {
+    val selected = profile.telegramFallback
+    val events = TelegramEvent.recent(Tunnel.state.collectAsStateWithLifecycle().value.telegram)
+    Line("Выбранный туннель включится, если прямое соединение не установится за 0,8 с.",
+        14, FontWeight.Medium, paint.faint, Modifier.padding(start = 8.dp, end = 8.dp, bottom = 12.dp), 4)
+    Choice("Напрямую", "Без дополнительного туннеля", selected == Route.DIRECT, Glyph.Globe) { choose(Route.DIRECT) }
+    Choice("WARP", if (profile.configured(Route.WARP)) "Cloudflare через MASQUE" else "Настроить WARP",
+        selected == Route.WARP, Glyph.Cloud) { choose(Route.WARP) }
+    Choice("VLESS", when {
+        profile.server == null -> "Добавить сервер"
+        profile.library.automatic -> "Автопереключение серверов"
+        else -> profile.server?.name.orEmpty()
+    }, selected == Route.VLESS, Glyph.Server) { choose(Route.VLESS) }
+    if (events.isNotEmpty()) {
+        val clock = remember { DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneId.systemDefault()) }
+        Section("За это подключение")
+        for (event in events) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Line("${event.route.label} · ${event.result.label}", 14, lines = 2)
+                    Line(event.reason, 13, FontWeight.Medium, paint.faint, lines = 2)
+                }
+                Line(clock.format(Instant.ofEpochMilli(event.at)), 12, FontWeight.Medium, paint.faint,
+                    Modifier.padding(start = 10.dp))
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Popup(
-    type: Panel, profile: Profile, model: AppModel, picked: String, close: () -> Unit,
+    type: Panel, profile: Profile, model: AppModel, picked: String, close: () -> Unit, open: (Panel) -> Unit,
     add: (String) -> Unit, routes: () -> Unit, setup: (Route) -> Unit,
 ) {
     val p = paint
@@ -91,10 +142,13 @@ fun Popup(
                 window.isNavigationBarContrastEnforced = false
             }
         }
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 18.dp, end = 18.dp, bottom = 22.dp)) {
+        val scroll = rememberScrollState()
+        LaunchedEffect(type) { scroll.scrollTo(0) }
+        Column(Modifier.verticalScroll(scroll).padding(start = 18.dp, end = 18.dp, bottom = 22.dp)) {
             val title = when (type) {
                 Panel.PRESET -> "Профиль"
                 Panel.ROUTE -> current?.title ?: "Маршрут"
+                Panel.TELEGRAM -> "Резерв Telegram"
                 Panel.DNS -> "DNS через HTTPS"
                 Panel.THEME -> "Тема"
                 Panel.RESET -> "Сбросить маршруты?"
@@ -104,6 +158,10 @@ fun Popup(
                 if (current != null && type == Panel.ROUTE) {
                     Brand(current.id)
                     Spacer(Modifier.width(12.dp))
+                }
+                if (type == Panel.TELEGRAM) {
+                    TapIcon(Glyph.Back, "Назад", { open(Panel.ROUTE) })
+                    Spacer(Modifier.width(10.dp))
                 }
                 Line(title, 23, FontWeight.Bold, lines = 2)
             }
@@ -133,7 +191,7 @@ fun Popup(
                     }
                 }
                 Panel.ROUTE -> if (current != null) {
-                    RouteChoices(profile.route(current), profile, current) { mode ->
+                    RouteChoices(profile.route(current), profile, current, reserve = { open(Panel.TELEGRAM) }) { mode ->
                         if (mode == Route.VLESS && profile.server == null) add("route")
                         else if (!profile.configured(mode)) setup(mode)
                         else {
@@ -148,8 +206,19 @@ fun Popup(
                         }
                     }
                     if (profile.preset == Preset.BUILTIN) {
-                        Line("Изменения сохранятся в профиле «Мои маршруты».", 13, FontWeight.Medium,
+                        Line(if (current.id == "telegram") "Смена основного маршрута включит «Мои маршруты»."
+                            else "Изменения сохранятся в профиле «Мои маршруты».", 13, FontWeight.Medium,
                             p.faint, Modifier.padding(12.dp), lines = 3)
+                    }
+                }
+                Panel.TELEGRAM -> TelegramReserve(profile) { mode ->
+                    when {
+                        mode == Route.VLESS && profile.server == null -> add("telegram")
+                        !profile.configured(mode) -> setup(mode)
+                        else -> {
+                            model.save { it.copy(telegramFallback = mode) }
+                            open(Panel.ROUTE)
+                        }
                     }
                 }
                 Panel.DNS -> Resolver.entries.forEach { d ->
@@ -164,7 +233,8 @@ fun Popup(
                         15, FontWeight.Medium, p.faint, Modifier.padding(horizontal = 8.dp), 5)
                     Spacer(Modifier.height(21.dp))
                     MainButton("Сбросить маршруты") {
-                        change { it.copy(preset = Preset.BUILTIN, custom = emptyMap(), routes = emptyMap()) }
+                        change { it.copy(preset = Preset.BUILTIN, custom = emptyMap(), routes = emptyMap(),
+                            telegramFallback = Route.DIRECT) }
                     }
                     TextButton(onClick = close, modifier = Modifier.fillMaxWidth()) { Line("Отмена") }
                 }

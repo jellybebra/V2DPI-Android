@@ -87,7 +87,7 @@ enum class Tab(val title: String, val icon: Glyph) {
 }
 
 enum class Screen { MAIN, SETTINGS, APPS, SERVER, SERVERS, PRIORITY, EVENTS, CUSTOM, NOTICES, WARP, PROTON, PEERS, FINDER, FINDER_OPTIONS }
-enum class Panel { PRESET, ROUTE, DNS, THEME, RESET }
+enum class Panel { PRESET, ROUTE, TELEGRAM, DNS, THEME, RESET }
 
 @Composable
 private fun Recovery(model: AppModel) {
@@ -133,6 +133,7 @@ private fun App(model: AppModel, profile: Profile, toggle: () -> Unit, shared: S
             Screen.CUSTOM -> { drafts.removeState("domain"); screen = Screen.MAIN }
             Screen.SERVER -> {
                 clearShared()
+                if (resumeAfterServer == "telegram") panel = Panel.TELEGRAM
                 screen = when (resumeAfterServer) {
                     "custom" -> Screen.CUSTOM
                     "list" -> Screen.SERVERS
@@ -240,10 +241,11 @@ private fun App(model: AppModel, profile: Profile, toggle: () -> Unit, shared: S
                     clearShared()
                     screen = when (after) {
                         "custom" -> Screen.CUSTOM
-                        "route", "full" -> Screen.MAIN
+                        "route", "full", "telegram" -> Screen.MAIN
                         else -> Screen.SERVERS
                     }
                     if (after == "route") panel = Panel.ROUTE
+                    if (after == "telegram") panel = Panel.TELEGRAM
                 }
             }
         }
@@ -251,7 +253,7 @@ private fun App(model: AppModel, profile: Profile, toggle: () -> Unit, shared: S
             .padding(horizontal = 10.dp).padding(bottom = if (screen == Screen.MAIN) 90.dp else 12.dp))
     }
     panel?.let {
-        Popup(it, profile, model, picked, ::close, ::addServer,
+        Popup(it, profile, model, picked, ::close, { next -> panel = next }, ::addServer,
             { tab = Tab.RULES }, ::setup)
     }
 }

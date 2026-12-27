@@ -1,0 +1,15 @@
+mode,test,peer_suffix,port,result,elapsed_ms
+direct,first,56,443,EOFException,5057
+direct,first,53,443,EOFException,5058
+warp,first,56,443,verified,1506
+warp,first,53,443,verified,1511
+warp,follow,56,443,verified,1192
+warp,follow,53,443,verified,1203
+warp,follow,53,80,EOFException,5
+warp,follow,56,80,EOFException,6
+warp,follow,56,5222,verified,1199
+warp,follow,53,5222,verified,1200
+warp,new-build,56,443,verified,1513
+warp,new-build,53,443,verified,1516
+warp,final,53,443,verified,1520
+warp,final,56,443,verified,1522

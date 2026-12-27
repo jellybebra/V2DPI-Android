@@ -1,0 +1,7 @@
+version,video,status,first_ms,playing_ms,frames,max_gap_ms,buffer_samples,width,height,elapsed_ms
+0.1.10,AnV-FdLbu14,ok,625,1310,578,382,0,1280,720,10660
+0.1.10,9z7FH4xzHNI,ok,438,1160,291,415,0,1280,640,10450
+0.1.10,L9K6CniYshA,ok,551,1190,587,400,0,1280,720,10760
+0.1.11,AnV-FdLbu14,ok,637,1200,710,254,0,1280,720,12740
+0.1.11,9z7FH4xzHNI,ok,372,900,323,419,0,1280,640,12620
+0.1.11,L9K6CniYshA,ok,1519,2290,588,404,0,1280,720,13910

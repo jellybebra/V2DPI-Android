@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"io"
 	"net"
+	"os"
 	"sync"
 	"time"
 
@@ -29,18 +30,51 @@ const telegramIngress = "149.154.167.220:443"
 // rule cannot match them. No local proxy port or change to Telegram settings.
 type telegram struct {
 	adapter.Outbound
-	manager adapter.ConnectionManager
+	manager  adapter.ConnectionManager
+	outputs  adapter.OutboundManager
+	fallback *telegramFallback
 }
 
-func newTelegram(ctx context.Context, r adapter.Router, l log.ContextLogger, tag string, o option.DirectOutboundOptions) (adapter.Outbound, error) {
-	directOut, err := direct.NewOutbound(ctx, r, l, tag, o)
+type telegramOptions struct {
+	Fallback string `json:"fallback,omitempty"`
+}
+
+func (s *serverSignal) newTelegram(ctx context.Context, r adapter.Router, l log.ContextLogger, tag string, o telegramOptions) (adapter.Outbound, error) {
+	if o.Fallback != "" && o.Fallback != "warp" && o.Fallback != "vless" {
+		return nil, os.ErrInvalid
+	}
+	directOut, err := direct.NewOutbound(ctx, r, l, tag, option.DirectOutboundOptions{})
 	if err != nil {
 		return nil, err
 	}
-	return &telegram{directOut, service.FromContext[adapter.ConnectionManager](ctx)}, nil
+	t := &telegram{Outbound: directOut, manager: service.FromContext[adapter.ConnectionManager](ctx)}
+	if o.Fallback != "" {
+		t.outputs = service.FromContext[adapter.OutboundManager](ctx)
+		t.fallback = &telegramFallback{tag: o.Fallback, signal: s}
+	}
+	return t, nil
 }
 
 func (t *telegram) Type() string { return "telegram-ws" }
+
+func (t *telegram) Dependencies() []string {
+	if t.fallback == nil {
+		return nil
+	}
+	return []string{t.fallback.tag}
+}
+
+func (t *telegram) Start(stage adapter.StartStage, scope *adapter.Scope) error {
+	if stage == adapter.StartStateStart && t.fallback != nil {
+		tag := t.fallback.tag
+		out, ok := t.outputs.Outbound(tag)
+		if !ok || (out.Type() != tag && !(tag == "vless" && out.Type() == "priority")) {
+			return os.ErrInvalid
+		}
+		t.fallback.dialer = out
+	}
+	return nil
+}
 
 // Telegram publishes the transport preamble format at
 // https://core.telegram.org/mtproto/mtproto-transports#transport-obfuscation.
@@ -88,6 +122,8 @@ func (t *telegram) NewConnection(ctx context.Context, c net.Conn, md adapter.Inb
 	addr := md.Destination.Addr.String()
 	if md.Protocol == "tls" && md.Destination.Port == 443 && addr == "149.154.167.99" && isTelegramSite(md.Domain) {
 		d = &telegramSiteDialer{t.Outbound}
+	} else if t.fallback != nil && md.Protocol == "" && md.Domain == "" && telegramMediaPeer(md.Destination) {
+		d = &telegramDialer{Dialer: t.Outbound, fallback: t.fallback}
 	} else if md.Protocol == "" && telegramEndpoint(addr) != "" &&
 		c.SetReadDeadline(time.Now().Add(time.Second)) == nil {
 		var init [64]byte
@@ -96,7 +132,7 @@ func (t *telegram) NewConnection(ctx context.Context, c net.Conn, md adapter.Inb
 		if n > 0 {
 			c = bufio.NewCachedConn(c, buf.As(init[:n]))
 			if host := telegramHost(init[:n], addr); host != "" {
-				d = &telegramDialer{Dialer: t.Outbound, host: host}
+				d = &telegramDialer{Dialer: t.Outbound, host: host, fallback: t.fallback}
 			}
 		}
 	}
@@ -133,7 +169,8 @@ func (d *telegramSiteDialer) DialContext(ctx context.Context, network string, to
 
 type telegramDialer struct {
 	N.Dialer
-	host string
+	host     string
+	fallback *telegramFallback
 }
 
 // Use the same first-party ingress as desktop V2DPI. The socket goes through
@@ -149,6 +186,10 @@ func (d *telegramDialer) DialContext(ctx context.Context, network string, to M.S
 	}
 	// No application bytes have been sent yet. Never replay a message on
 	// another connection once the manager has begun relaying.
+	if d.fallback != nil && network == "tcp" &&
+		(telegramMediaPeer(to) || (telegramPort(to.Port) && d.host != "" && telegramEndpoint(to.Addr.String()) == d.host)) {
+		return d.fallback.dial(ctx, d.Dialer, to)
+	}
 	return d.Dialer.DialContext(ctx, network, to)
 }
 
