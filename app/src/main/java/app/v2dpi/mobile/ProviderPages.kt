@@ -12,6 +12,8 @@ import androidx.compose.ui.*
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.time.Instant
 import java.time.ZoneId
@@ -48,6 +50,53 @@ private fun ExternalLink(label: String, url: String) {
     var failed by remember { mutableStateOf(false) }
     TextButton(onClick = { failed = runCatching { uris.openUri(url) }.isFailure },
         modifier = Modifier.fillMaxWidth()) { Line(if (failed) url else label, 14, color = paint.primary, lines = 3) }
+}
+
+@Composable
+internal fun WarpPrompt(actions: ProviderActions, request: WarpSetup) {
+    val target = request.target
+    val failed = request.step == WarpStep.Failed
+    val title = when {
+        failed -> "WARP не подключён"
+        target == WarpTarget.Telegram -> "Резерв Telegram"
+        target == WarpTarget.Setup -> "Cloudflare WARP"
+        else -> "Подключить WARP?"
+    }
+    val detail = when (target) {
+        WarpTarget.Setup -> "Маршруты останутся прежними."
+        WarpTarget.Telegram -> "Telegram будет использовать WARP только при сбое прямого подключения."
+        is WarpTarget.Full -> if (target.mode == Route.PROTON)
+            "Включится профиль «Всё через Proton VPN». Для соединения с Proton используется WARP."
+            else "Включится профиль «Всё через WARP»."
+        is WarpTarget.Rule -> "${target.service.title} будет работать через ${target.mode.label} в профиле «Мои маршруты»."
+        is WarpTarget.Domain -> "Для ${target.name} и поддоменов включится ${target.mode.label}."
+    }
+    val label = when {
+        failed -> "Повторить"
+        target == WarpTarget.Setup -> "Принять и проверить"
+        else -> "Принять и подключить"
+    }
+    fun cancel() { actions.dismissWarp(request) }
+    Dialog(onDismissRequest = ::cancel, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Block(Modifier.widthIn(max = 440.dp).padding(horizontal = 18.dp, vertical = 16.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = 21.dp, bottom = 7.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TintIcon(Glyph.Cloud)
+                    Spacer(Modifier.width(12.dp))
+                    Line(title, 20, FontWeight.Bold, lines = 3)
+                }
+                Spacer(Modifier.height(15.dp))
+                Line(request.problem ?: detail, 15, FontWeight.Medium, lines = 12)
+                if (!failed) {
+                    Line("Принимая условия WARP, вы разрешаете Cloudflare зарегистрировать это устройство. Закрытый ключ останется в приложении.",
+                        14, FontWeight.Medium, paint.faint, Modifier.padding(top = 10.dp), lines = 12)
+                    ExternalLink("Условия Cloudflare WARP", "https://www.cloudflare.com/application/terms/")
+                } else Spacer(Modifier.height(18.dp))
+                MainButton(label) { actions.continueWarp(request, consented = true) }
+                TextButton(onClick = ::cancel, modifier = Modifier.fillMaxWidth()) { Line("Отмена") }
+            }
+        }
+    }
 }
 
 @Composable
@@ -89,7 +138,6 @@ fun WarpPage(model: AppModel, profile: Profile, back: () -> Unit) {
     val ready = profile.configured(Route.WARP)
     val pending = profile.warp != null && !ready
     val connected = Tunnel.state.collectAsStateWithLifecycle().value.phase == Phase.Up && profile.usesWarp()
-    var consent by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         Header("WARP", back)
         WorkStatus(actions)
@@ -116,29 +164,18 @@ fun WarpPage(model: AppModel, profile: Profile, back: () -> Unit) {
                     }
                 }
             } else {
-                MainButton(if (pending) "Завершить регистрацию" else "Настроить WARP", work == null) {
-                    if (pending) actions.register() else consent = true
+                MainButton(if (pending) "Завершить регистрацию" else "Подключить WARP", work == null) {
+                    actions.requestWarp(WarpTarget.Setup)
                 }
                 ExternalLink("Условия Cloudflare WARP", "https://www.cloudflare.com/application/terms/")
             }
             if (profile.warp != null && work == null) ForgetButton(actions, Route.WARP)
         }
     }
-    if (consent) AlertDialog(onDismissRequest = { consent = false }, containerColor = paint.card,
-        title = { Line("Регистрация WARP", 21, FontWeight.Bold) },
-        text = {
-            Column {
-                Line("Cloudflare зарегистрирует это устройство. Закрытый ключ останется в приложении. Нажимая «Принять», вы соглашаетесь с условиями WARP.",
-                    15, FontWeight.Medium, paint.faint, lines = 10)
-                ExternalLink("Условия Cloudflare WARP", "https://www.cloudflare.com/application/terms/")
-            }
-        },
-        confirmButton = { TextButton(onClick = { consent = false; actions.register() }) { Line("Принять") } },
-        dismissButton = { TextButton(onClick = { consent = false }) { Line("Отмена") } })
 }
 
 @Composable
-fun ProtonPage(model: AppModel, profile: Profile, back: () -> Unit, warp: () -> Unit, choose: () -> Unit) {
+fun ProtonPage(model: AppModel, profile: Profile, back: () -> Unit, choose: () -> Unit) {
     val actions = model.providers
     val work by actions.busy.collectAsStateWithLifecycle()
     val results by actions.results.collectAsStateWithLifecycle()
@@ -174,7 +211,9 @@ fun ProtonPage(model: AppModel, profile: Profile, back: () -> Unit, warp: () -> 
             }
             if (!ready) {
                 if (peer != null) Spacer(Modifier.height(2.dp))
-                Block { OptionRow(Glyph.Cloud, "Настроить WARP") { if (work == null) warp() } }
+                Block { OptionRow(Glyph.Cloud, "Подключить WARP") {
+                    if (work == null) actions.requestWarp(WarpTarget.Setup)
+                } }
             }
             if (peer != null) {
                 Section("Подключение")

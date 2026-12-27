@@ -19,6 +19,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.flow.collectLatest
 
 private class SharedLink(val value: String)
@@ -64,10 +65,15 @@ class MainActivity : ComponentActivity() {
         runCatching { Tunnel.start(this) }.onFailure { model.messages.tryEmit("Не удалось запустить VPN") }
     }
 
+    private fun connect() {
+        if (Tunnel.state.value.phase != Phase.Down) return
+        runCatching { VpnService.prepare(this)?.let { permission.launch(it) } ?: start() }
+            .onFailure { model.messages.tryEmit("VPN недоступен на устройстве") }
+    }
+
     private fun toggle() {
         when (Tunnel.state.value.phase) {
-            Phase.Down -> runCatching { VpnService.prepare(this)?.let { permission.launch(it) } ?: start() }
-                .onFailure { model.messages.tryEmit("VPN недоступен на устройстве") }
+            Phase.Down -> connect()
             Phase.Up -> Tunnel.stop(this)
             else -> Unit
         }
@@ -86,7 +92,7 @@ class MainActivity : ComponentActivity() {
                     contentAlignment = Alignment.TopCenter) {
                     when {
                         error -> Box(Modifier.safeDrawingPadding()) { Recovery(model) }
-                        profile != null -> App(model, profile, ::toggle, shared) { shared = null }
+                        profile != null -> App(model, profile, ::toggle, ::connect, shared) { shared = null }
                         else -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                     }
                 }
@@ -119,7 +125,8 @@ private fun Recovery(model: AppModel) {
 }
 
 @Composable
-private fun App(model: AppModel, profile: Profile, toggle: () -> Unit, shared: SharedLink?, clearShared: () -> Unit) {
+private fun App(model: AppModel, profile: Profile, toggle: () -> Unit, connect: () -> Unit,
+                shared: SharedLink?, clearShared: () -> Unit) {
     var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
     var screen by rememberSaveable { mutableStateOf(Screen.MAIN) }
     var panel by remember { mutableStateOf<Panel?>(null) }
@@ -129,7 +136,7 @@ private fun App(model: AppModel, profile: Profile, toggle: () -> Unit, shared: S
     var fromSettings by rememberSaveable { mutableStateOf(false) }
     var providerOrigin by rememberSaveable { mutableStateOf(Screen.MAIN) }
     var providerPanel by rememberSaveable { mutableStateOf<Panel?>(null) }
-    var viaProton by rememberSaveable { mutableStateOf(false) }
+    val warp by model.providers.warpSetup.collectAsStateWithLifecycle()
     val state by Tunnel.state.collectAsStateWithLifecycle()
     val saving by model.saving.collectAsStateWithLifecycle()
     val update by model.updates.state.collectAsStateWithLifecycle()
@@ -172,14 +179,9 @@ private fun App(model: AppModel, profile: Profile, toggle: () -> Unit, shared: S
             }
             Screen.PEERS -> screen = Screen.PROTON
             Screen.PROTON, Screen.WARP -> {
-                if (screen == Screen.WARP && viaProton) {
-                    viaProton = false
-                    screen = Screen.PROTON
-                } else {
-                    screen = providerOrigin
-                    panel = providerPanel
-                    providerPanel = null
-                }
+                screen = providerOrigin
+                panel = providerPanel
+                providerPanel = null
             }
             Screen.FINDER_OPTIONS -> screen = Screen.FINDER
             Screen.PRIORITY, Screen.EVENTS, Screen.FINDER -> screen = Screen.SERVERS
@@ -197,9 +199,9 @@ private fun App(model: AppModel, profile: Profile, toggle: () -> Unit, shared: S
     }
     fun setup(mode: Route) {
         if (mode == Route.VLESS) return addServer("custom")
+        if (mode == Route.WARP && profile.warp == null) return model.providers.requestWarp(WarpTarget.Setup)
         providerOrigin = screen
         providerPanel = panel
-        viaProton = false
         close()
         screen = if (mode == Route.WARP) Screen.WARP else Screen.PROTON
     }
@@ -208,6 +210,31 @@ private fun App(model: AppModel, profile: Profile, toggle: () -> Unit, shared: S
         if (profile.usesWarp() && !profile.usesServer()) return setup(Route.WARP)
         fromSettings = false
         screen = Screen.SERVERS
+    }
+    warp?.let { request ->
+        when (request.step) {
+            WarpStep.Consent, WarpStep.Failed -> Unit
+            WarpStep.Working -> LaunchedEffect(request) {
+                close()
+                if (screen != Screen.PROTON && screen != Screen.WARP)
+                    snackbar.showSnackbar("Подключаем WARP…", duration = SnackbarDuration.Indefinite)
+            }
+            // A system VPN prompt must only be launched from a resumed Activity.
+            WarpStep.Applied -> LifecycleResumeEffect(request) {
+                if (model.providers.dismissWarp(request)) {
+                    if (request.target is WarpTarget.Domain && screen == Screen.CUSTOM &&
+                        (picked == request.target.previous || picked == request.target.name)) back()
+                    if (request.startVpn) connect()
+                    model.messages.tryEmit(when (request.target) {
+                        WarpTarget.Telegram -> "WARP выбран для резерва Telegram"
+                        WarpTarget.Setup -> "WARP готов"
+                        is WarpTarget.Full -> if (request.target.mode == Route.PROTON) "Выбран Proton VPN" else "Выбран WARP"
+                        else -> "Маршрут сохранён"
+                    })
+                }
+                onPauseOrDispose { }
+            }
+        }
     }
     LaunchedEffect(shared) {
         if (shared != null) {
@@ -248,8 +275,7 @@ private fun App(model: AppModel, profile: Profile, toggle: () -> Unit, shared: S
                 else screen = it
             }
             Screen.WARP -> WarpPage(model, profile, ::back)
-            Screen.PROTON -> ProtonPage(model, profile, ::back,
-                warp = { viaProton = true; screen = Screen.WARP }, choose = { screen = Screen.PEERS })
+            Screen.PROTON -> ProtonPage(model, profile, ::back) { screen = Screen.PEERS }
             Screen.PEERS -> ProtonDirectoryPage(model.providers, profile, ::back)
             Screen.NOTICES -> Notices(::back)
             Screen.APPS -> AppsPage(model, profile, ::back)
@@ -286,6 +312,10 @@ private fun App(model: AppModel, profile: Profile, toggle: () -> Unit, shared: S
     panel?.let {
         Popup(it, profile, model, picked, ::close, { next -> panel = next }, ::addServer,
             { tab = Tab.RULES }, ::setup)
+    }
+    warp?.let { request ->
+        if (request.step == WarpStep.Consent || request.step == WarpStep.Failed)
+            WarpPrompt(model.providers, request)
     }
 }
 

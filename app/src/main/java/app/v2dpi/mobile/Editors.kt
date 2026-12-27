@@ -130,11 +130,11 @@ fun DomainPage(model: AppModel, profile: Profile, picked: String, back: () -> Un
             Block {
                 RouteChoices(choice, profile) {
                     choice = it
-                    if (!profile.configured(it)) add(it)
+                    if (!profile.configured(it) && !profile.needsWarp(it)) add(it)
                 }
             }
             Spacer(Modifier.height(20.dp))
-            val requiresServer = !profile.configured(choice)
+            val requiresServer = !profile.configured(choice) && !profile.needsWarp(choice)
             MainButton(if (requiresServer) "Настроить ${choice.label}" else "Сохранить", enabled = value.isNotBlank()) {
                 if (requiresServer) add(choice)
                 else {
@@ -143,6 +143,9 @@ fun DomainPage(model: AppModel, profile: Profile, picked: String, back: () -> Un
                         domain == null -> error = "Введите домен без https://, пути и порта"
                         domain != picked && domain in profile.custom -> error = "Для этого домена уже есть правило"
                         !editing && profile.custom.size >= Profile.CUSTOM_LIMIT -> error = "Сохранено уже 100 доменов"
+                        profile.needsWarp(choice) -> {
+                            model.providers.requestWarp(WarpTarget.Domain(if (editing) picked else "", domain, choice))
+                        }
                         else -> {
                             model.save {
                                 it.copy(custom = (it.custom - picked) + (domain to choice), preset = Preset.CUSTOM)

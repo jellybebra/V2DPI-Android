@@ -169,13 +169,16 @@ fun TintIcon(glyph: Glyph, color: Color = paint.primary) {
 @Composable
 fun MainButton(label: String, enabled: Boolean = true, glyph: Glyph? = null, onTap: () -> Unit) {
     Button(onClick = onTap, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
         shape = RoundedCornerShape(18.dp), colors = ButtonDefaults.buttonColors(
             containerColor = paint.primary, contentColor = paint.contrast)) {
         if (glyph != null) {
             Mark(glyph, LocalContentColor.current, 21.dp)
             Spacer(Modifier.width(10.dp))
         }
-        Line(label, 16, FontWeight.Bold, LocalContentColor.current)
+        ProvideTextStyle(LocalTextStyle.current.copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center)) {
+            Line(label, 16, FontWeight.Bold, LocalContentColor.current, lines = 2)
+        }
     }
 }
 

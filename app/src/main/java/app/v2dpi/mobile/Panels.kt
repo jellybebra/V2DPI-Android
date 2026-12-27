@@ -32,7 +32,7 @@ fun Choice(label: String, hint: String, chosen: Boolean, glyph: Glyph? = null,
             Spacer(Modifier.width(13.dp))
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Line(label, 16, FontWeight.Bold)
+            Line(label, 16, FontWeight.Bold, lines = 2)
             if (hint.isNotEmpty()) Line(hint, 13, FontWeight.Medium, p.faint, lines = 4)
         }
         Spacer(Modifier.width(8.dp))
@@ -74,7 +74,7 @@ fun RouteChoices(selected: Route, profile: Profile, service: Service? = null,
         else -> "Сначала добавьте сервер"
     },
         selected == Route.VLESS, Glyph.Server, paint.primary) { change(Route.VLESS) }
-    Choice("WARP", if (profile.configured(Route.WARP)) "Cloudflare через MASQUE" else "Настроить WARP",
+    Choice("WARP", "Cloudflare через MASQUE",
         selected == Route.WARP, Glyph.Cloud) { change(Route.WARP) }
     Choice("Proton VPN", if (profile.configured(Route.PROTON)) "${profile.proton?.peer?.name} · через WARP" else "Настроить Proton VPN",
         selected == Route.PROTON, Glyph.Shield) { change(Route.PROTON) }
@@ -89,7 +89,7 @@ private fun TelegramReserve(profile: Profile, choose: (Route) -> Unit) {
     Line("Выбранный туннель включится, если прямое соединение не установится за 0,8 с.",
         14, FontWeight.Medium, paint.faint, Modifier.padding(start = 8.dp, end = 8.dp, bottom = 12.dp), 4)
     Choice("Напрямую", "Без дополнительного туннеля", selected == Route.DIRECT, Glyph.Globe) { choose(Route.DIRECT) }
-    Choice("WARP", if (profile.configured(Route.WARP)) "Cloudflare через MASQUE" else "Настроить WARP",
+    Choice("WARP", "Cloudflare через MASQUE",
         selected == Route.WARP, Glyph.Cloud) { choose(Route.WARP) }
     Choice("VLESS", when {
         profile.server == null -> "Добавить сервер"
@@ -181,28 +181,27 @@ fun Popup(
                         if (profile.server == null) add("full")
                         else change { it.copy(preset = Preset.FULL) }
                     }
-                    Choice(Preset.WARP.title, if (profile.configured(Route.WARP)) "Cloudflare через MASQUE" else "Настроить WARP",
+                    Choice(Preset.WARP.title, "Cloudflare через MASQUE",
                         profile.preset == Preset.WARP, Glyph.Cloud) {
-                        if (profile.configured(Route.WARP)) change { it.copy(preset = Preset.WARP) } else setup(Route.WARP)
+                        if (profile.needsWarp(Route.WARP)) model.providers.requestWarp(WarpTarget.Full())
+                        else change { it.copy(preset = Preset.WARP) }
                     }
                     Choice(Preset.PROTON.title, if (profile.configured(Route.PROTON)) "${profile.proton?.peer?.name} · через WARP" else "Настроить Proton VPN",
                         profile.preset == Preset.PROTON, Glyph.Shield) {
-                        if (profile.configured(Route.PROTON)) change { it.copy(preset = Preset.PROTON) } else setup(Route.PROTON)
+                        if (profile.needsWarp(Route.PROTON)) model.providers.requestWarp(WarpTarget.Full(Route.PROTON))
+                        else if (profile.configured(Route.PROTON)) change { it.copy(preset = Preset.PROTON) }
+                        else setup(Route.PROTON)
                     }
                 }
                 Panel.ROUTE -> if (current != null) {
                     RouteChoices(profile.route(current), profile, current, reserve = { open(Panel.TELEGRAM) }) { mode ->
                         if (mode == Route.VLESS && profile.server == null) add("route")
+                        else if (profile.needsWarp(mode)) model.providers.requestWarp(WarpTarget.Rule(current, mode))
                         else if (!profile.configured(mode)) setup(mode)
                         else {
                             val wasBuiltIn = profile.preset == Preset.BUILTIN
                             if (wasBuiltIn && mode == current.default) close()
-                            else {
-                                change {
-                                    val rules = if (current.default == mode) it.routes - picked else it.routes + (picked to mode)
-                                    it.copy(preset = Preset.CUSTOM, routes = rules)
-                                }
-                            }
+                            else change { it.withServiceRoute(current, mode) }
                         }
                     }
                     if (profile.preset == Preset.BUILTIN) {
@@ -214,6 +213,7 @@ fun Popup(
                 Panel.TELEGRAM -> TelegramReserve(profile) { mode ->
                     when {
                         mode == Route.VLESS && profile.server == null -> add("telegram")
+                        profile.needsWarp(mode) -> model.providers.requestWarp(WarpTarget.Telegram)
                         !profile.configured(mode) -> setup(mode)
                         else -> {
                             model.save { it.copy(telegramFallback = mode) }

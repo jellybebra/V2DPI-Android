@@ -15,6 +15,8 @@ class ProviderActions(
     val busy = MutableStateFlow<String?>(null)
     val directory = MutableStateFlow<List<ProtonPeer>>(emptyList())
     val warpStatus = MutableStateFlow<ExitCheck?>(null)
+    private val activation = MutableStateFlow<WarpSetup?>(null)
+    internal val warpSetup = activation.asStateFlow()
     val results = MutableStateFlow<Map<ProtonAccount, ExitCheck>>(emptyMap())
     val checking = MutableStateFlow<ProtonPeer?>(null)
     val canStop = MutableStateFlow(false)
@@ -38,18 +40,42 @@ class ProviderActions(
 
     fun stop() { if (canStop.value) running?.cancel() }
 
-    // Only the explicit consent button may call this. A retry of a partial
-    // enrollment updates the same device, even across a process restart.
-    fun register() = start("Регистрация WARP…") { current ->
-        if (current.warp?.ready == true) return@start
-        val pending = current.warp ?: app.enrollWarp(null).also { account ->
-            commit { it.copy(warp = account) }
+    internal fun requestWarp(target: WarpTarget) {
+        val current = profile.value ?: return
+        if (busy.value != null || activation.value != null) {
+            messages.tryEmit("Дождитесь завершения текущей операции")
+            return
         }
-        val device = app.enrollWarp(pending)
-        commit { it.copy(warp = device) }
-        warpStatus.value = null
-        busy.value = "Проверка WARP…"
-        verifyWarp(requireNotNull(profile.value))
+        val request = WarpSetup(target, WarpStep.Consent)
+        activation.value = request
+        // A saved partial registration already has consent. Do not send a new POST.
+        if (current.warp != null) continueWarp(request, consented = false)
+    }
+
+    internal fun dismissWarp(request: WarpSetup) = activation.compareAndSet(request, null)
+
+    internal fun continueWarp(request: WarpSetup, consented: Boolean) {
+        if (request.step != WarpStep.Consent && request.step != WarpStep.Failed) return
+        if (busy.value != null || activation.value !== request) return
+        val working = WarpSetup(request.target, WarpStep.Working,
+            request.target != WarpTarget.Setup && Tunnel.state.value.phase == Phase.Down)
+        start("Подключаем WARP…") { current ->
+            activation.value = working
+            warpStatus.value = null
+            try {
+                activateWarp(current, request.target, consented, app::enrollWarp, { device ->
+                    busy.value = "Проверяем WARP…"
+                    app.testProvider(device, null).also { warpStatus.value = it }
+                }, commit)
+                activation.value = working.copy(step = WarpStep.Applied)
+            } catch (e: CancellationException) {
+                activation.value = null
+                throw e
+            } catch (e: Exception) {
+                val why = (e as? LinkError)?.message ?: "Не удалось подключить WARP. Проверьте сеть."
+                activation.value = working.copy(step = WarpStep.Failed, problem = why)
+            }
+        }
     }
 
     private suspend fun verifyWarp(p: Profile) {
