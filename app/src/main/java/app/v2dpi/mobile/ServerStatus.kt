@@ -29,6 +29,9 @@ data class TelegramEvent(
                 "refused" -> "Сбой прямого подключения"
                 "media_timeout" -> "Файлы · Нет прямого ответа за 0,8 с"
                 "media_closed" -> if (route == Route.WARP) "Файлы · WebSocket закрылся дважды" else return previous
+                "media_retries" -> if (route == Route.WARP) "Файлы · Два обрыва после ответа" else return previous
+                "media_active" -> if (route == Route.WARP) "Файлы · Недавняя загрузка через WARP" else return previous
+                "media_short_replies" -> if (route == Route.WARP) "Файлы · Пауза 3 с после коротких ответов" else return previous
                 "media_stalled" -> if (route == Route.WARP) "Файлы · Загрузка прервалась на 3 с" else return previous
                 "media_silent" -> if (route == Route.WARP) "Файлы · WebSocket не ответил за 3 с" else return previous
                 "media_refused" -> "Файлы · Сбой прямого подключения"

@@ -67,7 +67,7 @@ func TestSubscriptionPipe(t *testing.T) {
 		fmt.Fprint(w, "list")
 	}))
 	defer srv.Close()
-	for path, want := range map[string]string{"/start": "DATA 4\nlist", "/fail": "FAILED\n"} {
+	for path, want := range map[string]string{"/start": "DATA 4\nlist", "/fail": "HTTP 403\n"} {
 		input := strings.Replace(srv.URL, "127.0.0.1", "example.org", 1) + path + "?token=private\n127.0.0.1\n"
 		s := bufio.NewScanner(strings.NewReader(input))
 		s.Scan()

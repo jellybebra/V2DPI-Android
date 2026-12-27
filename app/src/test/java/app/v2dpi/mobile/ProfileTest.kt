@@ -549,6 +549,9 @@ class ProfileTest {
         for ((key, text) in listOf(
             "media_silent" to "Файлы · WebSocket не ответил за 3 с",
             "media_closed" to "Файлы · WebSocket закрылся дважды",
+            "media_retries" to "Файлы · Два обрыва после ответа",
+            "media_active" to "Файлы · Недавняя загрузка через WARP",
+            "media_short_replies" to "Файлы · Пауза 3 с после коротких ответов",
             "media_stalled" to "Файлы · Загрузка прервалась на 3 с",
         )) {
             val attempt = TelegramEvent.receive(emptyList(), "TELEGRAM 1 warp $key trying", 1000)

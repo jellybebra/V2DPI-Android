@@ -188,7 +188,8 @@ func (d *telegramDialer) DialContext(ctx context.Context, network string, to M.S
 		route := d.fallback.fileRoute(d.host, to)
 		if route != nil {
 			if reason := route.recovery(); reason != "" {
-				return d.fallback.backup(ctx, to, reason)
+				c, err := d.fallback.backup(ctx, to, reason)
+				return route.track(c), err
 			}
 		}
 		if ws, err := d.connectWS(ctx, route); err == nil {

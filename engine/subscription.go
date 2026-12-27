@@ -115,7 +115,7 @@ func sourceCLI(scanner *bufio.Scanner, w io.Writer, publicOnly bool) error {
 	body, err := downloadSubscription(context.Background(), source, transport)
 	var status sourceStatus
 	switch {
-	case publicOnly && errors.As(err, &status):
+	case errors.As(err, &status):
 		fmt.Fprintf(w, "HTTP %d\n", status)
 	case errors.Is(err, errSubscriptionSize):
 		fmt.Fprintln(w, "SIZE")

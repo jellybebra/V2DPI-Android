@@ -169,12 +169,12 @@ internal fun subscriptionText(body: ByteArray): String {
         .toString().trim().removePrefix("\uFEFF").trim()
     return try {
         val raw = decode(body)
-        if (raw.contains("://")) raw else {
+        if (raw.startsWith("[") || raw.startsWith("{") || raw.contains("://")) raw else {
             val compact = raw.filterNot(Char::isWhitespace).replace('-', '+').replace('_', '/')
             decode(Base64.getDecoder().decode(compact))
         }
     } catch (_: Exception) {
-        throw LinkError("Нужен список ссылок VLESS в тексте или Base64")
+        throw LinkError("Нужны ссылки VLESS, Base64 или JSON Happ")
     }
 }
 
@@ -182,11 +182,13 @@ fun readSubscription(source: Subscription, body: ByteArray, now: Long = System.c
     val content = subscriptionText(body)
     val entries = linkedMapOf<String, Server>()
     var skipped = 0
-    for (line in content.lineSequence()) {
-        val link = line.trim()
-        if (link.isEmpty() || link.startsWith("#")) continue
-        if (!link.startsWith("vless://", true)) { skipped++; continue }
-        val n = try { parseServer(link) } catch (_: LinkError) { skipped++; continue }
+    val nodes = if (content.startsWith("[") || content.startsWith("{")) {
+        happServers(content)
+    } else content.lineSequence().map(String::trim).filterNot { it.isEmpty() || it.startsWith("#") }.map {
+        try { parseServer(it) } catch (_: LinkError) { null }
+    }
+    for (n in nodes) {
+        if (n == null) { skipped++; continue }
         if (n.id in entries) continue
         if (entries.size >= 1024) throw LinkError("В подписке больше 1024 серверов")
         entries[n.id] = n

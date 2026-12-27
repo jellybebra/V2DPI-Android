@@ -87,7 +87,7 @@ private fun TelegramReserve(profile: Profile, choose: (Route) -> Unit) {
     val selected = profile.telegramFallback
     val events = TelegramEvent.recent(Tunnel.state.collectAsStateWithLifecycle().value.telegram)
     val hint = if (selected == Route.WARP)
-        "Если за 0,8 с нет прямой связи, включится WARP. При сбое WebSocket резерв для файлов действует 30 с."
+        "Если за 0,8 с нет прямой связи, включится WARP. Резерв для файлов действует 30 с и продлевается на минуту при загрузке."
     else "Выбранный туннель включится, если прямое соединение не установится за 0,8 с."
     Line(hint,
         14, FontWeight.Medium, paint.faint, Modifier.padding(start = 8.dp, end = 8.dp, bottom = 12.dp), 4)

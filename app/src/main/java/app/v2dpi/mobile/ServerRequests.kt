@@ -80,7 +80,12 @@ suspend fun Context.fetchBody(source: Subscription, publicOnly: Boolean = false,
         header = input.header()
     }
     when {
-        publicOnly && header.matches(Regex("HTTP [0-9]{3}")) -> throw LinkError(header)
+        header.matches(Regex("HTTP [0-9]{3}")) -> throw LinkError(when {
+            publicOnly -> header
+            header == "HTTP 401" || header == "HTTP 403" -> "Сервер отклонил доступ к подписке ($header)"
+            header == "HTTP 404" || header == "HTTP 410" -> "Подписка не найдена ($header)"
+            else -> "Не удалось загрузить подписку ($header)"
+        })
         publicOnly && header == "FAILED" -> throw LinkError("Ошибка сети")
         header == "SIZE" -> throw LinkError("Подписка больше 4 МБ")
         header == "REDIRECT" -> throw LinkError("Небезопасное перенаправление или слишком много переходов")
