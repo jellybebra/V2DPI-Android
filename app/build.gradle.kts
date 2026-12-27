@@ -12,8 +12,8 @@ android {
         minSdk = 35
         targetSdk = 36
         ndk { abiFilters += "arm64-v8a" }
-        versionCode = 9
-        versionName = "0.1.8"
+        versionCode = 10
+        versionName = "0.1.9"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -50,7 +50,7 @@ dependencies {
 val buildEngine by tasks.registering(Exec::class) {
     val directory = rootProject.projectDir
     workingDir = directory
-    inputs.files(fileTree(directory.resolve("engine")) { include("*.go", "go.*") })
+    inputs.files(fileTree(directory.resolve("engine")) { include("*.go", "go.*", "payload/**") })
     inputs.file(directory.resolve("scripts/build-engine.sh"))
     outputs.dir(layout.buildDirectory.dir("generated/engine"))
     commandLine("sh", "scripts/build-engine.sh")

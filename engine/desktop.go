@@ -37,7 +37,7 @@ import (
 
 // Both engines run inside the same Android service process. Xray has one
 // outbound, no listeners, no routing policy and no independent resolver.
-// Only the transport of the configured server is handed to it.
+// Only the configured connection is handed to each Xray instance.
 type serverOptions struct {
 	option.VLESSOutboundOptions
 	Transport linkTransport `json:"link_transport,omitempty"`
@@ -55,6 +55,7 @@ type serverDialer struct {
 	net    N.Dialer
 	addr   M.Socksaddr
 	signal *serverSignal
+	warp   bool
 }
 
 // Use Xray's system dialer hook once. Keep the actual protected Android
@@ -67,16 +68,27 @@ func (vpnDialer) Dial(ctx context.Context, _ xn.Address, dest xn.Destination, so
 	if sock != nil && sock.Mark != 0 {
 		value, found := transportDialers.Load(sock.Mark)
 		if !found || (ok && d != value) {
-			return nil, errors.New("unregistered VLESS transport")
+			return nil, errors.New("unregistered transport")
 		}
 		d, ok = value.(*serverDialer)
 	}
-	if !ok || d == nil || dest.Address == nil || dest.Network != xn.Network_TCP ||
+	if !ok || d == nil || dest.Address == nil || ((d.warp && dest.Network != xn.Network_UDP) || (!d.warp && dest.Network != xn.Network_TCP)) ||
 		dest.Port != xn.Port(d.addr.Port) || !strings.EqualFold(dest.Address.String(), d.addr.AddrString()) {
-		return nil, errors.New("invalid VLESS endpoint")
+		return nil, errors.New("invalid outbound endpoint")
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if d.warp {
+		packet, err := d.net.ListenPacket(ctx, d.addr)
+		if err != nil {
+			return nil, err
+		}
+		if err := prepareWarp(ctx, packet, d.addr.UDPAddr()); err != nil {
+			packet.Close()
+			return nil, err
+		}
+		return &xn.PacketConnWrapper{PacketConn: packet, Dest: d.addr.UDPAddr()}, nil
 	}
 	conn, err := d.net.DialContext(ctx, "tcp", d.addr)
 	if err != nil && ctx.Err() == nil {
@@ -168,6 +180,9 @@ func buildDesktopConfig(o serverOptions, id int32) (*core.Config, error) {
 	if err := o.Transport.configure(stream, id); err != nil {
 		return nil, err
 	}
+	return singleOutbound("vless", stream, serial.ToTypedMessage(&vo.Config{Vnext: endpoint})), nil
+}
+func singleOutbound(tag string, stream *internet.StreamConfig, settings *serial.TypedMessage) *core.Config {
 	return &core.Config{
 		App: []*serial.TypedMessage{
 			serial.ToTypedMessage(&dispatcher.Config{}),
@@ -175,14 +190,14 @@ func buildDesktopConfig(o serverOptions, id int32) (*core.Config, error) {
 			serial.ToTypedMessage(&proxyman.OutboundConfig{}),
 		},
 		Outbound: []*core.OutboundHandlerConfig{{
-			Tag:            "vless",
+			Tag:            tag,
 			SenderSettings: serial.ToTypedMessage(&proxyman.SenderConfig{StreamSettings: stream}),
-			ProxySettings:  serial.ToTypedMessage(&vo.Config{Vnext: endpoint}),
+			ProxySettings:  settings,
 		}},
-	}, nil
+	}
 }
 
-type desktopVLESS struct {
+type xrayOutbound struct {
 	outbound.Adapter
 	client      *core.Instance
 	transport   serverDialer
@@ -206,7 +221,7 @@ func newDesktopVLESS(ctx context.Context, tag string, o serverOptions, s *server
 	if err != nil {
 		return nil, errors.New("invalid Xray client configuration")
 	}
-	return &desktopVLESS{
+	return &xrayOutbound{
 		Adapter:     outbound.NewAdapterWithDialerOptions("vless", tag, o.Network.Build(), o.DialerOptions),
 		client:      client,
 		transportID: id,
@@ -214,7 +229,7 @@ func newDesktopVLESS(ctx context.Context, tag string, o serverOptions, s *server
 	}, nil
 }
 
-func (d *desktopVLESS) Start(stage adapter.StartStage, scope *adapter.Scope) error {
+func (d *xrayOutbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 	if stage == adapter.StartStateInitialize {
 		scope.Add(d.client.Close)
 		if d.transportID != 0 {
@@ -228,7 +243,7 @@ func (d *desktopVLESS) Start(stage adapter.StartStage, scope *adapter.Scope) err
 	return nil
 }
 
-func (d *desktopVLESS) DialContext(ctx context.Context, network string, to M.Socksaddr) (net.Conn, error) {
+func (d *xrayOutbound) DialContext(ctx context.Context, network string, to M.Socksaddr) (net.Conn, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -261,7 +276,7 @@ func (d *desktopVLESS) DialContext(ctx context.Context, network string, to M.Soc
 	return deadline.NewConn(c), nil
 }
 
-func (d *desktopVLESS) ListenPacket(ctx context.Context, to M.Socksaddr) (net.PacketConn, error) {
+func (d *xrayOutbound) ListenPacket(ctx context.Context, to M.Socksaddr) (net.PacketConn, error) {
 	c, err := d.DialContext(ctx, "udp", to)
 	if err != nil {
 		return nil, err

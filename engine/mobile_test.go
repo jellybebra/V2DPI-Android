@@ -160,10 +160,10 @@ func TestSessionTotals(t *testing.T) {
 	m.CountForward(33)
 	m.CountReverse(78)
 	m.count(nil)
-	if m.line() != "STATS 78 33 0 0 0" {
+	if m.line() != "STATS 78 33 0 0 0 0 0" {
 		t.Fatal(m.line())
 	}
-	if new(meter).line() != "STATS 0 0 0 0 0" {
+	if new(meter).line() != "STATS 0 0 0 0 0 0 0" {
 		t.Fatal("state persisted across sessions")
 	}
 }

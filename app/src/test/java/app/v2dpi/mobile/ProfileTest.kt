@@ -75,11 +75,13 @@ class ProfileTest {
             val dns = JSONObject(networkOptions(p, catalog)).getJSONObject("dns")
             assertFalse(dns.toString().contains(host))
         }
-        val custom = Profile(preset = Preset.CUSTOM, library = ServerLibrary(parseServer(reality)))
+        val custom = providerFixture().copy(preset = Preset.CUSTOM, library = ServerLibrary(parseServer(reality)))
         for (route in Route.entries) {
             val expected = when (route) {
                 Route.DIRECT -> "direct"
                 Route.VLESS -> "vless"
+                Route.WARP -> "warp"
+                Route.PROTON -> "proton"
                 Route.DPI -> "dpi"
             }
             for (name in listOf(host, "linkedin.com")) {

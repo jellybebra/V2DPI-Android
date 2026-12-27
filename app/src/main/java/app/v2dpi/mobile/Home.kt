@@ -119,14 +119,18 @@ fun Home(profile: Profile, state: Status, enabled: Boolean, toggle: () -> Unit,
             Block {
                 PickerRow(Glyph.Layers, "Профиль", profile.preset.title, p.primary, choose, short)
                 DividerLine(76)
-                PickerRow(Glyph.Server,
+                if (profile.usesProton() && !profile.usesServer())
+                    PickerRow(Glyph.Shield, "Proton VPN через WARP", profile.proton?.peer?.name.orEmpty(), p.primary, server, short)
+                else if (profile.usesWarp() && !profile.usesServer())
+                    PickerRow(Glyph.Cloud, "WARP", "Cloudflare · MASQUE", p.primary, server, short)
+                else PickerRow(Glyph.Server,
                     when {
                         serverFailed && !profile.allVless -> "Нет связи с VLESS"
                         profile.library.automatic -> "Автопереключение"
                         else -> "Серверы и подписки"
                     },
                     when {
-                        !profile.library.automatic -> profile.server?.name ?: "Добавить сервер"
+                        !profile.library.automatic -> profile.server?.name ?: "Выбрать сервер"
                         !on || !profile.usesServer() -> profile.server?.name.orEmpty()
                         serverFailed -> "Нет доступных серверов"
                         else -> profile.library.byId[state.pool.active]?.name ?: "Выбор сервера…"

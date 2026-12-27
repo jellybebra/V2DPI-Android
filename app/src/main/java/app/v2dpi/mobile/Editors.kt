@@ -17,7 +17,7 @@ import androidx.compose.ui.text.input.*
 import androidx.compose.ui.unit.*
 
 @Composable
-private fun InputField(value: String, update: (String) -> Unit, title: String, hint: String,
+internal fun InputField(value: String, update: (String) -> Unit, title: String, hint: String,
                        error: String?, secret: Boolean = false) {
     val p = paint
     OutlinedTextField(value = value, onValueChange = update,
@@ -109,7 +109,7 @@ fun ImportPage(actions: ServerActions, editing: String?, shared: String?, full: 
 }
 
 @Composable
-fun DomainPage(model: AppModel, profile: Profile, picked: String, back: () -> Unit, add: () -> Unit) {
+fun DomainPage(model: AppModel, profile: Profile, picked: String, back: () -> Unit, add: (Route) -> Unit) {
     val p = paint
     val editing = picked in profile.custom
     var value by rememberSaveable { mutableStateOf(picked) }
@@ -128,15 +128,15 @@ fun DomainPage(model: AppModel, profile: Profile, picked: String, back: () -> Un
             }
             Section("Маршрут")
             Block {
-                RouteChoices(choice, profile.server != null) {
+                RouteChoices(choice, profile) {
                     choice = it
-                    if (it == Route.VLESS && profile.server == null) add()
+                    if (!profile.configured(it)) add(it)
                 }
             }
             Spacer(Modifier.height(20.dp))
-            val requiresServer = choice == Route.VLESS && profile.server == null
-            MainButton(if (requiresServer) "Добавить сервер" else "Сохранить", enabled = value.isNotBlank()) {
-                if (requiresServer) add()
+            val requiresServer = !profile.configured(choice)
+            MainButton(if (requiresServer) "Настроить ${choice.label}" else "Сохранить", enabled = value.isNotBlank()) {
+                if (requiresServer) add(choice)
                 else {
                     val domain = domain(value)
                     when {

@@ -28,6 +28,11 @@ class Server internal constructor(
 ) {
     val transportName get() = transport.label
 
+    // Discovery accepts explicit public IPv4 endpoints only. No DNS rebinding,
+    // loopback or LAN connections from untrusted subscriptions.
+    internal val discoverable get() = security == "REALITY" && publicIPv4(host)
+    internal val endpointId get() = "$host:$port"
+
     // A name or the order of query parameters does not change a connection.
     // This key is local to the current process. The vault stores list positions.
     val id: String by lazy {
@@ -123,8 +128,9 @@ fun parseServer(text: String): Server {
 private fun parse(link: String): Server {
     if (!link.startsWith("vless://", ignoreCase = true)) throw LinkError("Нужна ссылка vless://")
     require(link.length <= 16384 && link.none { it.isISOControl() })
-    val uri = URI(if ('#' in link) link.substringBefore('#') + "#" +
-        link.substringAfter('#').replace(" ", "%20").replace("#", "%23") else link)
+    // Display labels may contain unescaped bars and spaces. Only the
+    // connection part must be a strict URI.
+    val uri = URI(link.substringBefore('#'))
     require(uri.rawPath.isNullOrEmpty() || uri.rawPath == "/")
     val host = requireNotNull(uri.host)
     val ipv4 = host.split('.').let { parts ->
@@ -191,7 +197,7 @@ private fun parse(link: String): Server {
     } else {
         require(pbk.isNullOrBlank() && sid.isEmpty() && verifyKey.isEmpty() && support == null)
     }
-    val name = uri.rawFragment?.let(::decode)?.replace(Regex("[\\p{Cc}\\p{Cf}]"), "")?.trim()
+    val name = runCatching { decode(link.substringAfter('#', "")) }.getOrNull()?.replace(Regex("[\\p{Cc}\\p{Cf}]"), "")?.trim()
         ?.takeIf { it.isNotBlank() && !it.contains("://") }?.take(48) ?: host
     return Server(link, name, security.uppercase(), host, uri.port, uuid, sni, flow,
         fingerprint, alpn, pbk.takeIf { security == "reality" }, sid, path, ech, verifyKey, transport)

@@ -73,16 +73,17 @@ fun Section(label: String) {
 @Composable
 fun routeColor(route: Route) = when (route) {
     Route.DPI -> paint.primary
-    Route.VLESS -> paint.primary
+    Route.VLESS, Route.WARP, Route.PROTON -> paint.primary
     Route.DIRECT -> paint.faint
 }
 
 @Composable
-private fun RuleRow(key: String, title: String, route: Route, hasServer: Boolean, onClick: () -> Unit) {
-    val waiting = route == Route.VLESS && !hasServer
+private fun RuleRow(key: String, title: String, route: Route, profile: Profile, onClick: () -> Unit) {
+    val waiting = !profile.configured(route)
     val color = if (waiting) paint.faint else routeColor(route)
     val label = when {
-        waiting -> "Нужен VLESS"
+        waiting && route == Route.PROTON && profile.proton == null -> "Нужен .conf"
+        waiting -> if (route == Route.VLESS) "Нужен VLESS" else "Нужен WARP"
         key == "telegram" && route == Route.DPI -> "WebSocket"
         else -> route.label
     }
@@ -122,7 +123,7 @@ fun Rules(catalog: Catalog, profile: Profile, choose: () -> Unit, edit: (String,
                     Spacer(Modifier.width(5.dp))
                     Mark(Glyph.Arrow, p.primary, 14.dp, 2.2f)
                 }
-                if (profile.allVless) {
+                if (profile.fullRoute != null) {
                     Line("Для отдельных правил выберите «Мои маршруты». Локальная сеть и исключённые приложения идут напрямую.",
                         14, FontWeight.Medium, p.faint, Modifier.padding(6.dp, 6.dp, 6.dp, 14.dp), 4)
                 }
@@ -130,7 +131,7 @@ fun Rules(catalog: Catalog, profile: Profile, choose: () -> Unit, edit: (String,
                     Block {
                         own.toList().forEachIndexed { index, (domain, mode) ->
                             if (index > 0) DividerLine(66)
-                            RuleRow("custom", domain, mode, profile.server != null) { edit(domain, true) }
+                            RuleRow("custom", domain, mode, profile) { edit(domain, true) }
                         }
                     }
                     Section("Сервисы")
@@ -149,8 +150,8 @@ fun Rules(catalog: Catalog, profile: Profile, choose: () -> Unit, edit: (String,
                 val bottom = if (index == items.lastIndex) 20.dp else 0.dp
                 Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(top, top, bottom, bottom)).background(p.card)) {
                     if (index > 0) DividerLine(66)
-                    RuleRow(service.id, service.title, profile.route(service), profile.server != null) {
-                        if (profile.allVless) choose() else edit(service.id, false)
+                    RuleRow(service.id, service.title, profile.route(service), profile) {
+                        if (profile.fullRoute != null) choose() else edit(service.id, false)
                     }
                 }
             }
@@ -187,6 +188,15 @@ fun Settings(profile: Profile, back: () -> Unit, panel: (Panel) -> Unit, page: (
             Section("Сеть")
             Block {
                 OptionRow(Glyph.Server, "Серверы и подписки") { page(Screen.SERVERS) }
+                DividerLine(69)
+                OptionRow(Glyph.Cloud, "WARP", when {
+                    profile.usesWarp() -> "В профиле"
+                    profile.warp?.ready == true -> "Настроен"
+                    profile.warp != null -> "Завершить"
+                    else -> ""
+                }) { page(Screen.WARP) }
+                DividerLine(69)
+                OptionRow(Glyph.Shield, "Proton VPN", profile.proton?.peer?.name.orEmpty()) { page(Screen.PROTON) }
                 DividerLine(69)
                 OptionRow(Glyph.Globe, "DNS", profile.resolver.label) { panel(Panel.DNS) }
                 DividerLine(69)

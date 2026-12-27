@@ -18,12 +18,15 @@ import (
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing-box/protocol/direct"
 	"github.com/sagernet/sing-box/protocol/tun"
+	"github.com/sagernet/sing-box/protocol/wireguard"
 	"github.com/sagernet/sing/common/json"
 	"github.com/sagernet/sing/service"
 	"golang.org/x/sys/unix"
 	"net"
 	"os"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -36,11 +39,14 @@ func build(raw []byte, p *platform, signals *serverSignal) (*box.Box, error) {
 	outbound.Register[option.DirectOutboundOptions](out, "telegram-ws", newTelegram)
 	outbound.Register[serverOptions](out, "vless", signals.create)
 	outbound.Register[priorityOptions](out, "priority", signals.newPriority)
+	outbound.Register[warpOptions](out, "warp", newWarp)
+	endpoints := endpoint.NewRegistry()
+	wireguard.RegisterEndpoint(endpoints)
 	dnsRegistry := dns.NewTransportRegistry()
 	transport.RegisterUDP(dnsRegistry)
 	transport.RegisterHTTPS(dnsRegistry)
 	dns.RegisterTransport[option.RemoteHTTPSDNSServerOptions](dnsRegistry, "ordered-https", newOrderedDNS)
-	ctx := box.Context(context.Background(), in, out, endpoint.NewRegistry(), dnsRegistry, services.NewRegistry(), certificate.NewRegistry())
+	ctx := box.Context(context.Background(), in, out, endpoints, dnsRegistry, services.NewRegistry(), certificate.NewRegistry())
 	ctx = service.ContextWith[adapter.PlatformInterface](ctx, p)
 	options, err := json.UnmarshalExtendedContext[option.Options](ctx, raw)
 	if err != nil {
@@ -95,10 +101,20 @@ func run() error {
 	if !scanner.Scan() {
 		return os.ErrInvalid
 	}
+	if os.Args[1] == "public-source" {
+		return sourceCLI(scanner, os.Stdout, true)
+	}
 	if os.Args[1] == "subscription" {
 		return subscriptionCLI(scanner, os.Stdout)
 	}
 	p := &platform{}
+	if socket, ok := strings.CutPrefix(os.Args[1], "enroll:"); ok {
+		if err := handshake(p, socket, true); err != nil {
+			return err
+		}
+		defer p.bridge.Close()
+		return enrollmentCLI(p, scanner.Bytes(), os.Stdout)
+	}
 	signals := &serverSignal{}
 	instance, err := build(scanner.Bytes(), p, signals)
 	if err != nil {
@@ -109,8 +125,11 @@ func run() error {
 		fmt.Println("OK")
 		return nil
 	}
-	probe := strings.HasPrefix(os.Args[1], "probe:")
-	if err = handshake(p, strings.TrimPrefix(os.Args[1], "probe:"), probe); err != nil {
+	mode, socket, probe := strings.Cut(os.Args[1], ":")
+	if !probe {
+		socket = os.Args[1]
+	}
+	if err = handshake(p, socket, probe); err != nil {
 		return fmt.Errorf("bridge: %w", err)
 	}
 	defer p.bridge.Close()
@@ -120,6 +139,9 @@ func run() error {
 		return fmt.Errorf("start: %w", err)
 	}
 	if probe {
+		if mode != "probe" {
+			return measureRoutes(instance.Outbound(), os.Stdout, mode)
+		}
 		return runProbes(instance.Outbound(), os.Stdout)
 	}
 	fmt.Println("READY")
@@ -130,7 +152,25 @@ func run() error {
 		go pool.monitor(ctx, os.Stdout, publicTargets.check, 10*time.Second, startupPriorityWindow)
 	}
 
+	var taking atomic.Bool
 	for scanner.Scan() {
+		if line := strings.Fields(scanner.Text()); len(line) == 3 && line[0] == "exit" {
+			id, e := strconv.ParseUint(line[1], 10, 64)
+			if member, ok := instance.Outbound().Outbound(line[2]); e == nil && ok && (line[2] == "warp" || line[2] == "proton") {
+				if taking.CompareAndSwap(false, true) {
+					go func() {
+						defer taking.Store(false)
+						ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+						defer cancel()
+						r := checkExit(ctx, member, true, false)
+						r.write(os.Stdout, int(id))
+					}()
+				} else {
+					exitReport{}.write(os.Stdout, int(id))
+				}
+			}
+			continue
+		}
 		switch scanner.Text() {
 		case "stop":
 			return nil

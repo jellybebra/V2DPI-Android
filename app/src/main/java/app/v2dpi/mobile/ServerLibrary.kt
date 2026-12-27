@@ -163,11 +163,11 @@ data class ServerLibrary(
     }
 }
 
-fun readSubscription(source: Subscription, body: ByteArray, now: Long = System.currentTimeMillis()): ServerGroup {
+internal fun subscriptionText(body: ByteArray): String {
     if (body.size > Subscription.MAX_BYTES) throw LinkError("Подписка больше 4 МБ")
     fun decode(bytes: ByteArray) = Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes))
         .toString().trim().removePrefix("\uFEFF").trim()
-    val content = try {
+    return try {
         val raw = decode(body)
         if (raw.contains("://")) raw else {
             val compact = raw.filterNot(Char::isWhitespace).replace('-', '+').replace('_', '/')
@@ -176,6 +176,10 @@ fun readSubscription(source: Subscription, body: ByteArray, now: Long = System.c
     } catch (_: Exception) {
         throw LinkError("Нужен список ссылок VLESS в тексте или Base64")
     }
+}
+
+fun readSubscription(source: Subscription, body: ByteArray, now: Long = System.currentTimeMillis()): ServerGroup {
+    val content = subscriptionText(body)
     val entries = linkedMapOf<String, Server>()
     var skipped = 0
     for (line in content.lineSequence()) {

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"strings"
@@ -20,6 +21,10 @@ var (
 	errSubscriptionSize     = errors.New("subscription exceeds limit")
 	errSubscriptionRedirect = errors.New("unsafe subscription redirect")
 )
+
+type sourceStatus int
+
+func (sourceStatus) Error() string { return "subscription request failed" }
 
 func validSource(u *url.URL) bool {
 	return u != nil && (u.Scheme == "http" || u.Scheme == "https") && u.User == nil && u.Hostname() != "" && len(u.String()) <= 16384
@@ -48,7 +53,7 @@ func downloadSubscription(ctx context.Context, source string, t *http.Transport)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, errors.New("subscription request failed")
+		return nil, sourceStatus(resp.StatusCode)
 	}
 	if resp.ContentLength > maxSubscriptionBytes {
 		return nil, errSubscriptionSize
@@ -63,7 +68,14 @@ func downloadSubscription(ctx context.Context, source string, t *http.Transport)
 // CGO is disabled. Resolve each hop with Android's current network resolver
 // over the same private stdin/stdout pipes as the initial configuration.
 func subscriptionCLI(scanner *bufio.Scanner, w io.Writer) error {
+	return sourceCLI(scanner, w, false)
+}
+
+func sourceCLI(scanner *bufio.Scanner, w io.Writer, publicOnly bool) error {
 	source := scanner.Text()
+	if publicOnly && !strings.HasPrefix(source, "https://") {
+		return os.ErrInvalid
+	}
 	transport := &http.Transport{
 		MaxResponseHeaderBytes: 64 << 10,
 		DisableKeepAlives:      true,
@@ -83,6 +95,12 @@ func subscriptionCLI(scanner *bufio.Scanner, w io.Writer) error {
 			ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 			defer cancel()
 			for _, ip := range ips {
+				if publicOnly {
+					a, e := netip.ParseAddr(ip)
+					if e != nil || !publicIPv4(a) {
+						continue
+					}
+				}
 				if net.ParseIP(ip) == nil {
 					continue
 				}
@@ -95,7 +113,10 @@ func subscriptionCLI(scanner *bufio.Scanner, w io.Writer) error {
 		},
 	}
 	body, err := downloadSubscription(context.Background(), source, transport)
+	var status sourceStatus
 	switch {
+	case publicOnly && errors.As(err, &status):
+		fmt.Fprintf(w, "HTTP %d\n", status)
 	case errors.Is(err, errSubscriptionSize):
 		fmt.Fprintln(w, "SIZE")
 	case errors.Is(err, errSubscriptionRedirect):

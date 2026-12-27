@@ -23,7 +23,8 @@ private const val UNRESPONSIVE_EDGES =
 private const val VIDEO_REDIRECTOR = """^redirector\.googlevideo\.com$"""
 
 fun networkOptions(profile: Profile, catalog: Catalog): String {
-    require(!profile.allVless || profile.server != null)
+    val full = profile.fullRoute
+    if (full != null) require(profile.configured(full))
     val upstream = profile.resolver
     fun dns(tag: String, resolver: Resolver = upstream) = obj(
         "type" to "https", "tag" to tag, "server" to resolver.address,
@@ -44,6 +45,11 @@ fun networkOptions(profile: Profile, catalog: Catalog): String {
         } else outbounds.put(server.outbound())
     }
 
+    if (profile.usesWarp()) {
+        outbounds.put(requireNotNull(profile.warp).outbound())
+        if (profile.requested(Route.WARP)) servers.put(dns(Route.WARP.dns).put("detour", "warp"))
+        if (profile.usesProton()) servers.put(dns(Route.PROTON.dns).put("detour", "proton"))
+    }
     val rules = JSONArray()
     rules.put(obj("port" to 53, "action" to "hijack-dns"))
     // Keep printers and local devices reachable even in the full VLESS profile.
@@ -57,16 +63,16 @@ fun networkOptions(profile: Profile, catalog: Catalog): String {
     fun addSites(route: Route, sites: List<String>, custom: Boolean = false, exact: Boolean = false) {
         if (sites.isEmpty()) return
         fun siteRule() = obj((if (exact) "domain" else "domain_suffix") to sites)
-        if (route == Route.VLESS && profile.server == null) {
+        if (route.tunnel && !profile.configured(route)) {
             // Keep the tunnel usable without a server. Never resolve a private name
             // through the direct resolver or fall through on cached TLS connections.
             dnsRules.put(siteRule().put("action", "predefined").put("rcode", "REFUSED"))
             rules.put(siteRule().put("action", "reject").put("no_drop", true))
             return
         }
-        if (custom || route == Route.VLESS) {
+        if (custom || route.tunnel) {
             dnsRules.put(siteRule().put("action", "route")
-                .put("server", if (route == Route.VLESS) "private-doh" else "doh"))
+                .put("server", route.dns))
         }
         if (route == Route.DPI) {
             rules.put(siteRule().put("network", "udp").put("port", 443)
@@ -77,7 +83,7 @@ fun networkOptions(profile: Profile, catalog: Catalog): String {
             if (custom) rules.put(siteRule().put("action", "route").put("outbound", "direct"))
         } else {
             rules.put(siteRule().put("action", "route")
-                .put("outbound", if (route == Route.VLESS) "vless" else "direct"))
+                .put("outbound", route.tag))
         }
     }
 
@@ -129,13 +135,13 @@ fun networkOptions(profile: Profile, catalog: Catalog): String {
         if (used && upstream == Resolver.AUTO) servers.put(dns(alternate, Resolver.GOOGLE))
     }
 
-    if (!profile.allVless) {
+    if (full == null) {
         rules.put(obj("port" to listOf(80, 443), "action" to "sniff", "timeout" to "300ms"))
         if (profile.preset == Preset.CUSTOM) profile.custom.entries.sortedByDescending { it.key.length }.forEach { (domain, mode) ->
             addSites(mode, listOf(domain), custom = true)
         }
         val groups = catalog.services.groupBy(profile::route)
-        for (route in listOf(Route.VLESS, Route.DPI)) {
+        for (route in listOf(Route.VLESS, Route.WARP, Route.PROTON, Route.DPI)) {
             val services = groups[route].orEmpty()
             if (route == Route.DPI) {
                 tuneSites(services)
@@ -180,12 +186,12 @@ fun networkOptions(profile: Profile, catalog: Catalog): String {
                         "network" to "tcp", "action" to "route", "outbound" to "telegram-ws"))
                 }
             }
-            if (route == Route.VLESS) {
+            if (route.tunnel) {
                 val ranges = services.flatMap { it.networks }
                 if (ranges.isNotEmpty()) {
-                    rules.put(if (profile.server == null)
+                    rules.put(if (!profile.configured(route))
                         obj("ip_cidr" to ranges, "action" to "reject", "no_drop" to true)
-                    else obj("ip_cidr" to ranges, "action" to "route", "outbound" to "vless"))
+                    else obj("ip_cidr" to ranges, "action" to "route", "outbound" to route.tag))
                 }
             }
         }
@@ -195,8 +201,8 @@ fun networkOptions(profile: Profile, catalog: Catalog): String {
         "log" to obj("disabled" to true),
         "dns" to obj(
             "servers" to servers, "rules" to dnsRules, "strategy" to "ipv4_only",
-            "final" to if (profile.allVless) "private-doh" else "doh",
-            "reverse_mapping" to !profile.allVless,
+            "final" to (full?.dns ?: "doh"),
+            "reverse_mapping" to (full == null),
         ),
         "inbounds" to JSONArray().put(obj(
             "type" to "tun", "tag" to "in", "stack" to "gvisor",
@@ -205,9 +211,10 @@ fun networkOptions(profile: Profile, catalog: Catalog): String {
         "outbounds" to outbounds,
         "route" to obj(
             "auto_detect_interface" to true, "default_domain_resolver" to "doh",
-            "rules" to rules, "final" to if (profile.allVless) "vless" else "direct",
+            "rules" to rules, "final" to (full?.tag ?: "direct"),
         )
     )
+    if (profile.usesProton()) network.put("endpoints", JSONArray().put(requireNotNull(profile.proton).endpoint()))
     return network.toString().also { require(it.toByteArray().size < 256 * 1024) }
 }
 
@@ -225,4 +232,19 @@ fun probeOptions(nodes: List<Server>, resolver: Resolver): String {
         "outbounds" to outputs,
         "route" to obj("auto_detect_interface" to true, "default_domain_resolver" to "doh", "final" to "direct"),
     ).toString()
+}
+
+// Short-lived WARP or nested Proton check. The original interface and other
+// saved credentials are not included. Running peers are checked in-place.
+fun providerOptions(warp: WarpAccount, proton: ProtonAccount?): String {
+    val config = obj(
+        "log" to obj("disabled" to true),
+        "dns" to obj("servers" to listOf(obj("type" to "https", "tag" to "doh", "server" to "1.1.1.1",
+            "tls" to obj("enabled" to true, "server_name" to "cloudflare-dns.com"))),
+            "strategy" to "ipv4_only", "final" to "doh"),
+        "outbounds" to listOf(obj("type" to "direct", "tag" to "direct"), warp.outbound()),
+        "route" to obj("auto_detect_interface" to true, "default_domain_resolver" to "doh", "final" to "direct"),
+    )
+    if (proton != null) config.put("endpoints", JSONArray().put(proton.endpoint()))
+    return config.toString()
 }

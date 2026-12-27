@@ -10,6 +10,8 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onSubscription
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -23,12 +25,19 @@ data class Status(
 )
 data class Totals(
     val download: Long = 0, val upload: Long = 0,
-    val direct: Long = 0, val dpi: Long = 0, val vless: Long = 0
+    val direct: Long = 0, val dpi: Long = 0, val vless: Long = 0,
+    val warp: Long = 0, val proton: Long = 0
 )
 object Tunnel {
     @Volatile internal var protect: ((Int) -> Boolean)? = null
     val totals = MutableStateFlow(Totals())
     val samples = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val exitRequests = MutableSharedFlow<Pair<Long, Route>>(extraBufferCapacity = 1)
+    val exitResponses = MutableSharedFlow<Pair<Long, ExitCheck>>(extraBufferCapacity = 4)
+    suspend fun measure(route: Route): ExitCheck = withTimeoutOrNull(17500L) {
+        val id = SystemClock.elapsedRealtimeNanos()
+        exitResponses.onSubscription { exitRequests.emit(id to route) }.first { it.first == id }.second
+    } ?: throw LinkError("Проверка прервана. Повторите после подключения.")
     const val STOP = "app.v2dpi.mobile.STOP"
     const val RESTART = "app.v2dpi.mobile.RESTART"
     val state = MutableStateFlow(Status())
@@ -53,6 +62,7 @@ class TunnelService : VpnService() {
         super.onCreate()
         Tunnel.protect = { fd -> protect(fd) }
         worker.launch { Tunnel.samples.collect { running?.sample() } }
+        worker.launch { Tunnel.exitRequests.collect { (id, route) -> running?.measure(id, route) } }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -192,7 +202,7 @@ class TunnelService : VpnService() {
                         Intent(this@TunnelService, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
                 // A local tunnel has no data plan of its own. Inherit the
                 // underlying network's cost, including metered Wi-Fi or cellular.
-                if (!profile.usesServer()) builder.setMetered(false)
+                if (!profile.usesServer() && !profile.usesWarp()) builder.setMetered(false)
                 for (pkg in profile.excluded) {
                     if (pkg == packageName) continue
                     try {
@@ -226,10 +236,15 @@ class TunnelService : VpnService() {
                                     reportPool(id, line)
                                     continue
                                 }
+                                if (line.startsWith("EXIT ")) {
+                                    val fields = line.split(' ')
+                                    Tunnel.exitResponses.tryEmit(fields[1].toLong() to ExitCheck.parse(fields.drop(2)))
+                                    continue
+                                }
                                 if (!line.startsWith("STATS ")) continue
                                 val data = line.substring(6).split(' ').map(String::toLong)
-                                if (data.size == 5) Tunnel.totals.value = Totals(
-                                    data[0], data[1], data[2], data[3], data[4])
+                                if (data.size == 7) Tunnel.totals.value = Totals(
+                                    data[0], data[1], data[2], data[3], data[4], data[5], data[6])
                             }
                         }
                     }
@@ -275,6 +290,7 @@ class TunnelService : VpnService() {
 
         fun changed() = signal("network")
         fun sample() = signal("stats")
+        fun measure(id: Long, route: Route) = signal("exit $id ${route.tag}")
         private fun signal(command: String) {
             runCatching { process?.outputStream?.apply { write((command + "\n").toByteArray()); flush() } }
         }

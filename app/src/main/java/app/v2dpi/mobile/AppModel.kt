@@ -50,7 +50,14 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    val providers = ProviderActions(app, viewModelScope, profile, messages, ::commit)
     val servers = ServerActions(app, viewModelScope, profile, messages, ::commit)
+
+    suspend fun saveFinder(options: FinderOptions) {
+        if (Finder.state.value.running) throw LinkError("Сначала остановите поиск")
+        commit { it.copy(finder = options) }
+        Finder.clear()
+    }
 
     fun save(change: (Profile) -> Profile) {
         viewModelScope.launch {

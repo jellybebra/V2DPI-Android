@@ -142,10 +142,12 @@ private fun SessionInfo(close: () -> Unit) {
     AlertDialog(onDismissRequest = close, containerColor = p.card,
         title = { Line("Текущий сеанс", 21, FontWeight.Bold) }, text = {
             Column {
-                for ((name, value) in listOf(
+                for ((name, value) in listOfNotNull(
                     "Получено" to dataSize(totals.download), "Отправлено" to dataSize(totals.upload),
                     "Напрямую" to totals.direct.toString(), "Обход DPI" to totals.dpi.toString(),
-                    "VLESS" to totals.vless.toString()
+                    "VLESS" to totals.vless.toString(),
+                    if (totals.warp > 0) "WARP" to totals.warp.toString() else null,
+                    if (totals.proton > 0) "Proton VPN" to totals.proton.toString() else null
                 )) {
                     if (name == "Напрямую") Section("Соединения по маршрутам")
                     Row(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
@@ -162,7 +164,8 @@ fun Notices(back: () -> Unit) {
     val p = paint
     val context = LocalContext.current
     val notices = mapOf("V2DPI Android" to "GPL.txt", "V2DPI" to "V2DPI-MIT.txt", "sing-box" to "sing-box.txt",
-        "Xray-core" to "Xray-core.txt", "Inter" to "Inter-OFL.txt", "Simple Icons" to "SimpleIcons.md")
+        "Xray-core" to "Xray-core.txt", "WireGuard" to "WireGuard-MIT.txt",
+        "Flowseal" to "Flowseal-MIT.txt", "Inter" to "Inter-OFL.txt", "Simple Icons" to "SimpleIcons.md")
     var entry by rememberSaveable { mutableStateOf("") }
     if (entry.isNotEmpty()) {
         BackHandler { entry = "" }
@@ -194,8 +197,8 @@ fun Notices(back: () -> Unit) {
                     }
                 }
                 DividerLine()
-                Line("Обход DPI обрабатывает HTTPS на устройстве и не скрывает ваш IP. " +
-                    "Выбранный DNS получает запросы доменов. Трафик VLESS идёт через ваш сервер.",
+                Line("При обходе DPI сайты видят ваш IP. Запросы доменов получает выбранный DNS. " +
+                    "Для WARP, Proton VPN и VLESS трафик идёт через выбранный туннель.",
                     14, FontWeight.Medium, p.faint, Modifier.padding(19.dp), 10)
             }
             Section("Лицензии")

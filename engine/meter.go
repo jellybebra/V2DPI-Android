@@ -17,6 +17,7 @@ import (
 type meter struct {
 	up, down           atomic.Int64
 	direct, dpi, vless atomic.Int64
+	warp, proton       atomic.Int64
 }
 
 func (m *meter) count(out adapter.Outbound) {
@@ -28,6 +29,10 @@ func (m *meter) count(out adapter.Outbound) {
 		m.dpi.Add(1)
 	case "vless":
 		m.vless.Add(1)
+	case "warp":
+		m.warp.Add(1)
+	case "proton":
+		m.proton.Add(1)
 	case "direct":
 		m.direct.Add(1)
 	}
@@ -51,5 +56,5 @@ func (m *meter) CountReverse(n int)            { m.down.Add(int64(n)) }
 func (m *meter) FlowEstablished()              {}
 func (m *meter) CloseFlow(tun.FlowCloseReason) {}
 func (m *meter) line() string {
-	return fmt.Sprintf("STATS %d %d %d %d %d", m.down.Load(), m.up.Load(), m.direct.Load(), m.dpi.Load(), m.vless.Load())
+	return fmt.Sprintf("STATS %d %d %d %d %d %d %d", m.down.Load(), m.up.Load(), m.direct.Load(), m.dpi.Load(), m.vless.Load(), m.warp.Load(), m.proton.Load())
 }

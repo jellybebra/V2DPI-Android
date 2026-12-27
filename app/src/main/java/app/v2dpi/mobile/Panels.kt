@@ -37,7 +37,7 @@ fun Choice(label: String, hint: String, chosen: Boolean, glyph: Glyph? = null,
 }
 
 @Composable
-fun RouteChoices(selected: Route, hasServer: Boolean, service: Service? = null, change: (Route) -> Unit) {
+fun RouteChoices(selected: Route, profile: Profile, service: Service? = null, change: (Route) -> Unit) {
     val hint = when {
         service?.id == "linkedin" -> "Для www — резервный узел linkedin.com. Файлы static.licdn.com идут напрямую."
         service?.id == "steam" -> "Только магазин. Игры и загрузки идут напрямую."
@@ -49,11 +49,15 @@ fun RouteChoices(selected: Route, hasServer: Boolean, service: Service? = null, 
     Choice(if (service?.id == "telegram") "WebSocket" else "Обход DPI", hint,
         selected == Route.DPI, Glyph.Bolt, paint.primary) { change(Route.DPI) }
     Choice("VLESS", when {
-        hasServer -> "Через ваш сервер"
+        profile.server != null -> "Через ваш сервер"
         selected == Route.VLESS -> "Без сервера доступа нет. Нажмите, чтобы добавить сервер."
         else -> "Сначала добавьте сервер"
     },
         selected == Route.VLESS, Glyph.Server, paint.primary) { change(Route.VLESS) }
+    Choice("WARP", if (profile.configured(Route.WARP)) "Cloudflare через MASQUE" else "Настроить WARP",
+        selected == Route.WARP, Glyph.Cloud) { change(Route.WARP) }
+    Choice("Proton VPN", if (profile.configured(Route.PROTON)) "${profile.proton?.peer?.name} · через WARP" else "Настроить Proton VPN",
+        selected == Route.PROTON, Glyph.Shield) { change(Route.PROTON) }
     Choice("Напрямую", "Без обработки трафика",
         selected == Route.DIRECT, Glyph.Globe, paint.faint) { change(Route.DIRECT) }
 }
@@ -62,7 +66,7 @@ fun RouteChoices(selected: Route, hasServer: Boolean, service: Service? = null, 
 @Composable
 fun Popup(
     type: Panel, profile: Profile, model: AppModel, picked: String, close: () -> Unit,
-    add: (String) -> Unit, routes: () -> Unit,
+    add: (String) -> Unit, routes: () -> Unit, setup: (Route) -> Unit,
 ) {
     val p = paint
     val current = model.catalog.byId[picked]
@@ -119,10 +123,19 @@ fun Popup(
                         if (profile.server == null) add("full")
                         else change { it.copy(preset = Preset.FULL) }
                     }
+                    Choice(Preset.WARP.title, if (profile.configured(Route.WARP)) "Cloudflare через MASQUE" else "Настроить WARP",
+                        profile.preset == Preset.WARP, Glyph.Cloud) {
+                        if (profile.configured(Route.WARP)) change { it.copy(preset = Preset.WARP) } else setup(Route.WARP)
+                    }
+                    Choice(Preset.PROTON.title, if (profile.configured(Route.PROTON)) "${profile.proton?.peer?.name} · через WARP" else "Настроить Proton VPN",
+                        profile.preset == Preset.PROTON, Glyph.Shield) {
+                        if (profile.configured(Route.PROTON)) change { it.copy(preset = Preset.PROTON) } else setup(Route.PROTON)
+                    }
                 }
                 Panel.ROUTE -> if (current != null) {
-                    RouteChoices(profile.route(current), profile.server != null, current) { mode ->
+                    RouteChoices(profile.route(current), profile, current) { mode ->
                         if (mode == Route.VLESS && profile.server == null) add("route")
+                        else if (!profile.configured(mode)) setup(mode)
                         else {
                             val wasBuiltIn = profile.preset == Preset.BUILTIN
                             if (wasBuiltIn && mode == current.default) close()

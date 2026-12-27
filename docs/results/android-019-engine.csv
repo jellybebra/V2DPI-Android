@@ -1,0 +1,13 @@
+api,android,run,route,elapsed_ms,loc,warp,udp
+35,15,1,warp,500,RU,true,true
+35,15,1,proton,1205,CA,false,true
+36,16,1,warp,407,RU,true,true
+36,16,1,proton,6195,CA,false,true
+36,16,2,warp,441,RU,true,true
+36,16,2,proton,1461,CA,false,true
+36,16,3,warp,417,RU,true,true
+36,16,3,proton,1243,CA,false,true
+36,16,4,warp,443,RU,true,true
+36,16,4,proton,1463,CA,false,true
+37,17,1,warp,527,RU,true,true
+37,17,1,proton,1246,CA,false,true

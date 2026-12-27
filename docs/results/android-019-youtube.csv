@@ -1,0 +1,10 @@
+run,id,status,frame_ms,playing_ms,elapsed_ms,frames
+first,AnV-FdLbu14,incomplete,0,0,30130,0
+first,9z7FH4xzHNI,ok,5929,6430,11770,175
+first,L9K6CniYshA,ok,729,870,6470,171
+again,AnV-FdLbu14,ok,1127,1620,7190,179
+again,9z7FH4xzHNI,ok,313,830,6290,170
+again,L9K6CniYshA,ok,528,850,6320,168
+clean,AnV-FdLbu14,ok,1681,1950,7530,175
+clean,9z7FH4xzHNI,ok,499,800,6410,176
+clean,L9K6CniYshA,ok,439,840,6150,337

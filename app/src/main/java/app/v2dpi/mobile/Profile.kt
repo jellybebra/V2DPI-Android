@@ -6,11 +6,19 @@ import java.net.IDN
 import java.util.Locale
 
 enum class Route(val label: String) {
-    DIRECT("Напрямую"), DPI("Обход DPI"), VLESS("VLESS")
+    DIRECT("Напрямую"), DPI("Обход DPI"), VLESS("VLESS"), WARP("WARP"), PROTON("Proton VPN");
+    val tag get() = name.lowercase(Locale.ROOT)
+    val tunnel get() = this == VLESS || this == WARP || this == PROTON
+    val dns get() = when (this) {
+        VLESS -> "private-doh"
+        WARP, PROTON -> "$tag-doh"
+        else -> "doh"
+    }
 }
 
 enum class Preset(val title: String) {
-    BUILTIN("Встроенный"), CUSTOM("Мои маршруты"), FULL("Всё через VLESS")
+    BUILTIN("Встроенный"), CUSTOM("Мои маршруты"), FULL("Всё через VLESS"),
+    WARP("Всё через WARP"), PROTON("Всё через Proton VPN")
 }
 
 enum class Resolver(val label: String, val address: String, val tlsName: String) {
@@ -83,16 +91,65 @@ data class Profile(
     val resolver: Resolver = Resolver.AUTO,
     val excluded: Set<String> = emptySet(),
     val theme: Appearance = Appearance.SYSTEM,
+    val warp: WarpAccount? = null,
+    val proton: ProtonAccount? = null,
+    val otherProton: List<ProtonAccount> = emptyList(),
+    val finder: FinderOptions = FinderOptions(),
 ) {
+    init {
+        require(otherProton.size < 32 && (proton != null || otherProton.isEmpty()))
+        require(otherProton.all { it.selected == null })
+        require(protonFiles.distinct().size == protonFiles.size)
+    }
+
+    val protonFiles get() = listOfNotNull(proton?.select(null)) + otherProton
+
+    fun addProton(account: ProtonAccount): Profile {
+        require(account.selected == null)
+        if (proton == null) return copy(proton = account)
+        if (account in protonFiles) throw LinkError("Этот файл уже добавлен")
+        if (protonFiles.size >= 32) throw LinkError("Сохранено 32 файла. Сначала удалите ненужные.")
+        return copy(otherProton = otherProton + account)
+    }
+
+    fun chooseProton(next: ProtonAccount): Profile {
+        val file = next.select(null)
+        require(file in protonFiles)
+        return copy(proton = next, otherProton = protonFiles - file)
+    }
+
     val server get() = library.preferred
     val allVless get() = preset == Preset.FULL
-    fun route(service: Service) = when (preset) {
+    val fullRoute get() = when (preset) {
         Preset.FULL -> Route.VLESS
-        Preset.BUILTIN -> service.default
-        Preset.CUSTOM -> routes[service.id] ?: service.default
+        Preset.WARP -> Route.WARP
+        Preset.PROTON -> Route.PROTON
+        else -> null
     }
-    fun usesServer() = server != null && (preset != Preset.CUSTOM ||
-        Route.VLESS in routes.values || Route.VLESS in custom.values || Catalog.foreign.any { it !in routes })
+    fun route(service: Service) = fullRoute ?: if (preset == Preset.CUSTOM)
+        routes[service.id] ?: service.default else service.default
+
+    fun configured(mode: Route) = when (mode) {
+        Route.VLESS -> server != null
+        Route.WARP -> warp?.ready == true
+        Route.PROTON -> warp?.ready == true && proton != null
+        else -> true
+    }
+
+    fun requested(mode: Route): Boolean {
+        fullRoute?.let { return it == mode }
+        if (preset == Preset.BUILTIN) return mode == Route.VLESS
+        return mode in routes.values || mode in custom.values ||
+            (mode == Route.VLESS && Catalog.foreign.any { it !in routes })
+    }
+    fun usesServer() = configured(Route.VLESS) && requested(Route.VLESS)
+    fun usesProton() = configured(Route.PROTON) && requested(Route.PROTON)
+    fun usesWarp() = configured(Route.WARP) && (requested(Route.WARP) || usesProton())
+
+    fun foreignProton(): Profile {
+        require(configured(Route.PROTON))
+        return copy(preset = Preset.CUSTOM, routes = routes + Catalog.foreign.associateWith { Route.PROTON })
+    }
     fun hasRules() = custom.isNotEmpty() || routes.isNotEmpty()
     // A missing server must not turn a private route into an ordinary connection.
     fun withLibrary(value: ServerLibrary) = copy(library = value,
@@ -100,13 +157,21 @@ data class Profile(
     fun clearServer() = withLibrary(ServerLibrary())
 
     fun sameConnection(other: Profile): Boolean {
-        if (copy(theme = other.theme, library = other.library) != other) return false
+        if (copy(theme = other.theme, library = other.library, warp = other.warp, proton = other.proton,
+                otherProton = other.otherProton, finder = other.finder) != other) return false
+        if (usesWarp() != other.usesWarp() || usesProton() != other.usesProton()) return false
+        if (usesWarp() && warp != other.warp) return false
+        if (usesProton() && !requireNotNull(proton).sameTunnel(requireNotNull(other.proton))) return false
         if (!usesServer() && !other.usesServer()) return true
         return library.activeNodes.map { it.id } == other.library.activeNodes.map { it.id }
     }
 
     fun encode(): String = JSONObject().apply {
-        put("version", 2)
+        put("version", 3)
+        warp?.let { put("warp", it.json()) }
+        proton?.let { put("proton", it.json()) }
+        put("finder", finder.json())
+        put("protonFiles", JSONArray(otherProton.map { it.json() }))
         put("routes", JSONObject(routes.mapValues { it.value.name }))
         put("custom", JSONObject(custom.mapValues { it.value.name }))
         put("library", library.json())
@@ -122,7 +187,7 @@ data class Profile(
         fun decode(raw: String): Profile {
             val obj = JSONObject(raw)
             val version = obj.getInt("version")
-            require(version in 1..2)
+            require(version in 1..3)
             fun rules(key: String) = obj.getJSONObject(key).let { values ->
                 values.keys().asSequence().associateWith { Route.valueOf(values.getString(it)) }
             }
@@ -134,8 +199,15 @@ data class Profile(
                 Resolver.valueOf(obj.getString("resolver")),
                 obj.getJSONArray("excluded").strings().toSet(),
                 Appearance.valueOf(obj.getString("theme")),
+                obj.optJSONObject("warp")?.let(WarpAccount::decode),
+                obj.optJSONObject("proton")?.let(ProtonAccount::decode),
+                obj.optJSONArray("protonFiles")?.let { files ->
+                    require(files.length() < 32)
+                    List(files.length()) { ProtonAccount.decode(files.getJSONObject(it)) }
+                }.orEmpty(),
+                obj.optJSONObject("finder")?.let(FinderOptions::decode) ?: FinderOptions(),
             ).also {
-                require(!it.allVless || it.server != null)
+                it.fullRoute?.let { mode -> require(it.configured(mode)) }
                 require(it.custom.size <= CUSTOM_LIMIT && it.custom.keys.all { s -> domain(s) == s })
             }
         }

@@ -77,3 +77,19 @@ func TestSubscriptionPipe(t *testing.T) {
 		}
 	}
 }
+
+func TestDiscoveryWillNotContactPrivateNetworks(t *testing.T) {
+	for _, s := range []string{"https://127.0.0.1:8080/a", "https://[::1]/feed", "https://192.168.10.1/", "https://10.2.0.7/list", "https://169.254.169.254/config", "https://example.org/secret\n127.0.0.1 192.168.3.2"} {
+		input := bufio.NewScanner(strings.NewReader(s + "\n"))
+		input.Scan()
+		var out bytes.Buffer
+		if err := sourceCLI(input, &out, true); err != nil || !strings.HasSuffix(out.String(), "FAILED\n") || strings.Contains(out.String(), "secret") {
+			t.Fatal("non-public endpoint accepted")
+		}
+	}
+	input := bufio.NewScanner(strings.NewReader("http://example.org/feed\n"))
+	input.Scan()
+	if err := sourceCLI(input, io.Discard, true); err == nil {
+		t.Fatal("plaintext source accepted")
+	}
+}

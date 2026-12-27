@@ -86,7 +86,7 @@ enum class Tab(val title: String, val icon: Glyph) {
     HOME("Главная", Glyph.Home), RULES("Маршруты", Glyph.Layers), CHECKS("Проверка", Glyph.Pulse)
 }
 
-enum class Screen { MAIN, SETTINGS, APPS, SERVER, SERVERS, PRIORITY, EVENTS, CUSTOM, NOTICES }
+enum class Screen { MAIN, SETTINGS, APPS, SERVER, SERVERS, PRIORITY, EVENTS, CUSTOM, NOTICES, WARP, PROTON, PEERS, FINDER, FINDER_OPTIONS }
 enum class Panel { PRESET, ROUTE, DNS, THEME, RESET }
 
 @Composable
@@ -114,6 +114,9 @@ private fun App(model: AppModel, profile: Profile, toggle: () -> Unit, shared: S
     var resumeAfterServer by rememberSaveable { mutableStateOf("") }
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     var fromSettings by rememberSaveable { mutableStateOf(false) }
+    var providerOrigin by rememberSaveable { mutableStateOf(Screen.MAIN) }
+    var providerPanel by rememberSaveable { mutableStateOf<Panel?>(null) }
+    var viaProton by rememberSaveable { mutableStateOf(false) }
     val state by Tunnel.state.collectAsStateWithLifecycle()
     val saving by model.saving.collectAsStateWithLifecycle()
     val drafts = rememberSaveableStateHolder()
@@ -138,7 +141,19 @@ private fun App(model: AppModel, profile: Profile, toggle: () -> Unit, shared: S
                 editing = null
                 resumeAfterServer = ""
             }
-            Screen.PRIORITY, Screen.EVENTS -> screen = Screen.SERVERS
+            Screen.PEERS -> screen = Screen.PROTON
+            Screen.PROTON, Screen.WARP -> {
+                if (screen == Screen.WARP && viaProton) {
+                    viaProton = false
+                    screen = Screen.PROTON
+                } else {
+                    screen = providerOrigin
+                    panel = providerPanel
+                    providerPanel = null
+                }
+            }
+            Screen.FINDER_OPTIONS -> screen = Screen.FINDER
+            Screen.PRIORITY, Screen.EVENTS, Screen.FINDER -> screen = Screen.SERVERS
             Screen.SERVERS -> {
                 screen = if (fromSettings) Screen.SETTINGS else Screen.MAIN
                 fromSettings = false
@@ -151,9 +166,19 @@ private fun App(model: AppModel, profile: Profile, toggle: () -> Unit, shared: S
         close()
         screen = Screen.SERVER
     }
+    fun setup(mode: Route) {
+        if (mode == Route.VLESS) return addServer("custom")
+        providerOrigin = screen
+        providerPanel = panel
+        viaProton = false
+        close()
+        screen = if (mode == Route.WARP) Screen.WARP else Screen.PROTON
+    }
     fun server() {
+        if (profile.usesProton() && !profile.usesServer()) return setup(Route.PROTON)
+        if (profile.usesWarp() && !profile.usesServer()) return setup(Route.WARP)
         fromSettings = false
-        if (profile.server == null) addServer() else screen = Screen.SERVERS
+        screen = Screen.SERVERS
     }
     LaunchedEffect(shared) {
         if (shared != null) {
@@ -187,16 +212,24 @@ private fun App(model: AppModel, profile: Profile, toggle: () -> Unit, shared: S
             }
             Screen.SETTINGS -> Settings(profile, ::back, { panel = it }) {
                 fromSettings = it == Screen.SERVERS
-                screen = it
+                if (it == Screen.WARP || it == Screen.PROTON) setup(if (it == Screen.WARP) Route.WARP else Route.PROTON)
+                else screen = it
             }
+            Screen.WARP -> WarpPage(model, profile, ::back)
+            Screen.PROTON -> ProtonPage(model, profile, ::back,
+                warp = { viaProton = true; screen = Screen.WARP }, choose = { screen = Screen.PEERS })
+            Screen.PEERS -> ProtonDirectoryPage(model.providers, profile, ::back)
             Screen.NOTICES -> Notices(::back)
             Screen.APPS -> AppsPage(model, profile, ::back)
             Screen.CUSTOM -> drafts.SaveableStateProvider("domain") {
-                DomainPage(model, profile, picked, ::back) { addServer("custom") }
+                DomainPage(model, profile, picked, ::back, ::setup)
             }
             Screen.SERVERS -> ServersPage(model.servers, profile, state, ::back,
                 edit = { id -> editing = id; addServer("list") },
-                priority = { screen = Screen.PRIORITY }, history = { screen = Screen.EVENTS })
+                priority = { screen = Screen.PRIORITY }, history = { screen = Screen.EVENTS },
+                finder = { screen = Screen.FINDER })
+            Screen.FINDER -> FinderPage(model, profile, ::back) { screen = Screen.FINDER_OPTIONS }
+            Screen.FINDER_OPTIONS -> FinderSettings(model, profile.finder, ::back)
             Screen.PRIORITY -> PriorityPage(model.servers, profile.library, ::back)
             Screen.EVENTS -> EventsPage(state.pool, ::back)
             Screen.SERVER -> key(shared) {
@@ -219,7 +252,7 @@ private fun App(model: AppModel, profile: Profile, toggle: () -> Unit, shared: S
     }
     panel?.let {
         Popup(it, profile, model, picked, ::close, ::addServer,
-            { tab = Tab.RULES })
+            { tab = Tab.RULES }, ::setup)
     }
 }
 

@@ -178,7 +178,7 @@ private fun NodeRow(node: Server, selected: Boolean, rank: Int, result: Probe?, 
 
 @Composable
 fun ServersPage(actions: ServerActions, profile: Profile, state: Status, back: () -> Unit, edit: (String?) -> Unit,
-                priority: () -> Unit, history: () -> Unit) {
+                priority: () -> Unit, history: () -> Unit, finder: () -> Unit) {
     val lib = profile.library
     val measurements by actions.measurements.collectAsStateWithLifecycle()
     val work by actions.busy.collectAsStateWithLifecycle()
@@ -213,8 +213,14 @@ fun ServersPage(actions: ServerActions, profile: Profile, state: Status, back: (
         if (lib.nodes.isEmpty()) {
             Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 MainButton("Сервер или подписка", glyph = Glyph.Plus) { edit(null) }
+                Spacer(Modifier.height(14.dp))
+                FinderRow(finder)
             }
         } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 22.dp)) {
+            item {
+                FinderRow(finder)
+                Spacer(Modifier.height(10.dp))
+            }
             if (lib.nodes.size > 1) item {
                 AutoCard(profile, state, free, priority, history)
             }
