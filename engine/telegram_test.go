@@ -41,11 +41,20 @@ func testTransportHeader(marker byte) []byte {
 
 func TestTelegramMarkerAndDestination(t *testing.T) {
 	for ip, want := range map[string]string{
-		"149.154.167.41":  "kws2.web.telegram.org",
-		"149.154.167.51":  "kws2.web.telegram.org",
-		"149.154.167.91":  "kws4.web.telegram.org",
-		"149.154.167.222": "kws2-1.web.telegram.org",
-		"149.154.166.120": "kws4-1.web.telegram.org",
+		"95.161.76.100":   "venus.web.telegram.org",
+		"95.161.76.101":   "",
+		"149.154.167.41":  "venus.web.telegram.org",
+		"149.154.167.51":  "venus.web.telegram.org",
+		"149.154.167.91":  "vesta.web.telegram.org",
+		"149.154.167.92":  "vesta.web.telegram.org",
+		"149.154.167.222": "venus-1.web.telegram.org",
+		"149.154.167.223": "venus-1.web.telegram.org",
+		"149.154.165.120": "vesta-1.web.telegram.org",
+		"149.154.166.120": "vesta-1.web.telegram.org",
+		"149.154.167.220": "",
+		"149.154.167.224": "",
+		"149.154.165.121": "",
+		"149.154.167.40":  "",
 		"149.154.167.99":  "",
 		"149.154.175.50":  "",
 		"192.0.2.1":       "",
@@ -181,16 +190,30 @@ func TestVerifiedTelegramStream(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer c.Close()
-		if err = c.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		if err = c.SetDeadline(time.Now().Add(15 * time.Second)); err != nil {
 			t.Fatal(err)
 		}
-		for _, message := range [][]byte{testTransportHeader(0xef), bytes.Repeat([]byte{0xac}, 41), bytes.Repeat([]byte{0, 255, 1}, 350), bytes.Repeat([]byte{0x91}, 32768)} {
+		roundTrip := func(message []byte) {
+			t.Helper()
 			if n, err := c.Write(message); err != nil || n != len(message) {
 				t.Fatalf("write %d %v", n, err)
 			}
 			reply := make([]byte, len(message))
-			if _, err = io.ReadFull(c, reply); err != nil || !bytes.Equal(reply, message) {
+			if _, err := io.ReadFull(c, reply); err != nil || !bytes.Equal(reply, message) {
 				t.Fatalf("corrupted byte stream %v", err)
+			}
+		}
+		roundTrip(testTransportHeader(0xef))
+		roundTrip(bytes.Repeat([]byte{0xac}, 41))
+		roundTrip(bytes.Repeat([]byte{0, 255, 1}, 350))
+		// 16 MiB over a real local TLS WebSocket. Make sure short requests
+		// still round-trip after many large reads and writes.
+		chunk := make([]byte, 32<<10)
+		for i := 0; i < 512; i++ {
+			chunk[0], chunk[1] = byte(i), byte(i>>8)
+			roundTrip(chunk)
+			if i%16 == 15 {
+				roundTrip(bytes.Repeat([]byte{byte(i)}, 89))
 			}
 		}
 	}
@@ -221,8 +244,13 @@ func TestTelegramFramesAndConcurrentWrites(t *testing.T) {
 		wg.Go(func() { _, _ = c.Write(bytes.Repeat([]byte{byte(i)}, 400)) })
 	}
 	wg.Wait()
-	if len(r.frames) != 28 || !bytes.Equal(r.frames[0], h) || len(r.frames[1]) != 128 || len(r.frames[2]) != 272 || len(r.frames[27]) != 400 {
+	if len(r.frames) != 33 || !bytes.Equal(r.frames[0], h) {
 		t.Fatalf("unexpected frame count or boundary %d", len(r.frames))
+	}
+	for i := 1; i < len(r.frames); i += 2 {
+		if len(r.frames[i]) != 128 || len(r.frames[i+1]) != 272 {
+			t.Fatalf("changed framing at write %d", (i+1)/2)
+		}
 	}
 	data := bytes.Join(r.frames[1:], nil)
 	if len(data) != 16*400 {
@@ -234,10 +262,34 @@ func TestTelegramFramesAndConcurrentWrites(t *testing.T) {
 		}
 		data = data[400:]
 	}
-	for _, writes := range []int{0, 15} {
-		c := &telegramStream{Conn: &tgRecorder{short: true}, writes: writes}
+	for _, started := range []bool{false, true} {
+		c := &telegramStream{Conn: &tgRecorder{short: true}, started: started}
 		if n, err := c.Write(make([]byte, 400)); n != 1 || !errors.Is(err, io.ErrShortWrite) {
 			t.Fatalf("short write: %d, %v", n, err)
+		}
+	}
+}
+
+func TestTelegramCombinedPreambleAndSustainedTransfer(t *testing.T) {
+	r := new(tgRecorder)
+	c := &telegramStream{Conn: r}
+	h := testTransportHeader(0xef)
+	start := append(bytes.Clone(h), bytes.Repeat([]byte{0x71}, 41)...)
+	if n, err := c.Write(start); err != nil || n != len(start) || len(r.frames) != 2 || !bytes.Equal(r.frames[0], h) || !bytes.Equal(r.frames[1], start[64:]) {
+		t.Fatal("coalesced preamble split or changed")
+	}
+	for i := 0; i < 32; i++ {
+		for _, size := range []int{80, 81, 89, 2048, 2049, 32768} {
+			original := bytes.Repeat([]byte{byte(i)}, size)
+			r.frames = nil
+			n, err := c.Write(original)
+			count := 1
+			if size > 80 && size <= 2048 {
+				count = 2
+			}
+			if err != nil || n != size || len(r.frames) != count || !bytes.Equal(bytes.Join(r.frames, nil), original) {
+				t.Fatalf("round %d size %d: %d bytes in %d frames (%v)", i, size, n, len(r.frames), err)
+			}
 		}
 	}
 }

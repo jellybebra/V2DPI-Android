@@ -65,17 +65,20 @@ func telegramHost(init []byte, addr string) string {
 }
 
 // Telegram's direct Android transport does not populate the MTProxy DC field.
-// Use only published DC endpoints. Unknown destinations stay on the original path.
+// Keep bootstrap and previously issued endpoints while adding the addresses
+// returned by help.getConfig (2026-12-27). Only media_only peers use -1.
+// https://core.telegram.org/mtproto/transports#tls-uri-format
+// Unknown destinations, including other peers on the same /24, stay direct.
 func telegramEndpoint(addr string) string {
 	switch addr {
-	case "149.154.167.41", "149.154.167.51":
-		return "kws2.web.telegram.org"
-	case "149.154.167.91":
-		return "kws4.web.telegram.org"
-	case "149.154.167.222":
-		return "kws2-1.web.telegram.org"
-	case "149.154.166.120":
-		return "kws4-1.web.telegram.org"
+	case "149.154.167.41", "149.154.167.51", "95.161.76.100":
+		return "venus.web.telegram.org"
+	case "149.154.167.91", "149.154.167.92":
+		return "vesta.web.telegram.org"
+	case "149.154.167.222", "149.154.167.223":
+		return "venus-1.web.telegram.org"
+	case "149.154.165.120", "149.154.166.120":
+		return "vesta-1.web.telegram.org"
 	}
 	return ""
 }
@@ -194,38 +197,41 @@ type telegramStream struct {
 	net.Conn
 	raw     net.Conn
 	writeMu sync.Mutex
-	writes  int
+	started bool
 }
 
 func (c *telegramStream) Close() error { return c.raw.Close() }
 
-// Use two binary frames during startup. The payload is a byte stream, and
-// only the first few writes may be paced. Never split the 64-byte header.
+// Keep the transport preamble intact. Frame short requests the same way
+// throughout a session: switching back after 12 writes stalled later requests
+// while files were downloading. Large upload chunks need no artificial delay.
 func (c *telegramStream) Write(p []byte) (int, error) {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
 	if len(p) == 0 {
 		return 0, nil
 	}
-	offset := 0
-	if c.writes < 12 {
-		c.writes++
-		if len(p) > 80 {
-			cut := min(128, len(p)/2)
-			n, err := c.Conn.Write(p[:cut])
-			if err != nil {
-				return n, err
-			}
-			if n != cut {
-				return n, io.ErrShortWrite
-			}
-			offset = n
-			time.Sleep(10 * time.Millisecond)
+	cut := 0
+	if !c.started {
+		c.started = true
+		if len(p) > 64 {
+			cut = 64
+		}
+	} else if len(p) > 80 && len(p) <= 2048 {
+		cut = min(128, len(p)/2)
+	}
+	if cut > 0 {
+		n, err := c.Conn.Write(p[:cut])
+		if err != nil {
+			return n, err
+		}
+		if n != cut {
+			return n, io.ErrShortWrite
 		}
 	}
-	n, err := c.Conn.Write(p[offset:])
-	if err == nil && n+offset != len(p) {
+	n, err := c.Conn.Write(p[cut:])
+	if err == nil && n+cut != len(p) {
 		err = io.ErrShortWrite
 	}
-	return n + offset, err
+	return n + cut, err
 }

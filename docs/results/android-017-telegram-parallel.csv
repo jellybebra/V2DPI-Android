@@ -1,0 +1,25 @@
+android,run,saved_server,dc,role,elapsed_ms,rx_bytes,packs,pings,ping_rtt_ms
+15,burst,none,4,media,6085,997545,4,0,
+15,burst,none,2,media,6237,997545,4,0,
+15,burst,none,2,chat,12028,2467,0,10,373 299 84 86 90 95 82 85 79 81
+15,burst,none,4,chat,12064,2467,0,10,373 299 84 93 96 91 80 98 88 90
+16,burst,none,2,media,5724,997545,4,0,
+16,burst,none,4,media,6760,997545,4,0,
+16,burst,none,4,chat,10901,2467,0,10,94 82 81 95 82 94 84 94 86 95
+16,burst,none,2,chat,11749,2467,0,10,369 84 92 81 97 83 95 86 98 94
+16,burst-2,none,2,media,5948,997545,4,0,
+16,burst-2,none,2,chat,11011,2467,0,10,87 91 95 89 91 126 101 104 90 86
+16,burst-4,none,4,media,6120,997545,4,0,
+16,burst-4,none,4,chat,11124,2467,0,10,85 86 87 96 91 92 86 94 95 90
+16,stable,none,2,media,63164,2009673,8,0,
+16,stable,none,4,media,63626,2009673,8,0,
+16,stable,none,4,chat,63800,3001,0,16,88 96 82 91 84 83 79 81 84 82 86 82 89 81 89 80
+16,stable,none,2,chat,64843,3001,0,16,99 90 102 91 86 89 88 89 81 105 87 93 95 89 89 86
+16,burst,offline,2,media,6161,997545,4,0,
+16,burst,offline,4,media,6313,997545,4,0,
+16,burst,offline,4,chat,11285,2467,0,10,282 106 83 93 86 86 94 95 82 83
+16,burst,offline,2,chat,12189,2467,0,10,83 84 87 92 127 101 91 87 90 92
+17,burst,none,2,media,6314,997545,4,0,
+17,burst,none,4,media,6464,997545,4,0,
+17,burst,none,2,chat,11422,2467,0,10,84 84 81 82 86 81 89 84 85 89
+17,burst,none,4,chat,11531,2467,0,10,325 255 91 83 92 87 88 85 82 91

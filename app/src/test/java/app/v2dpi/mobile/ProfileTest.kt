@@ -113,6 +113,11 @@ class ProfileTest {
         assertEquals("tcp", app.getString("network"))
         assertEquals("[80,443,5222]", app.getJSONArray("port").toString())
         assertTrue(app.toString().contains("149.154.160.0"))
+        // Telegram for Android also ships a DC2 bootstrap IP outside the published CIDRs.
+        val ranges = app.getJSONArray("ip_cidr")
+        assertTrue((0 until ranges.length()).any { ranges.getString(it) == "95.161.76.100/32" })
+        val withServer = rules(defaults.copy(server = parseServer(reality)))
+        assertEquals("telegram-ws", withServer.single { it.has("ip_cidr") }.getString("outbound"))
         val site = rules(defaults).first { it.toString().contains("t.me") }
         assertEquals("telegram-ws", site.getString("outbound"))
         assertEquals(443, site.getInt("port"))
