@@ -1,0 +1,11 @@
+test,edge,http,tcp_ms,tls_ms,elapsed_ms,bytes,curl
+youtube,edge2,200,64,400,942,118243,0
+youtube_api,edge1,204,6,223,275,0,0
+youtube,edge2,200,5,376,880,118475,0
+youtube_api,edge1,204,5,225,285,0,0
+youtube,edge2,200,4,354,957,118517,0
+youtube_api,edge1,204,4,215,273,0,0
+youtube,edge2,200,6,389,940,118567,0
+youtube_api,edge1,204,7,231,284,0,0
+youtube,edge2,200,9,549,1342,118493,0
+youtube_api,edge1,204,8,231,284,0,0

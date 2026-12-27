@@ -9,11 +9,11 @@ android {
     buildToolsVersion = "36.0.0"
     defaultConfig {
         applicationId = "app.v2dpi.mobile"
-        minSdk = 35
+        minSdk = 33
         targetSdk = 36
         ndk { abiFilters += "arm64-v8a" }
-        versionCode = 10
-        versionName = "0.1.9"
+        versionCode = 11
+        versionName = "0.1.10"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

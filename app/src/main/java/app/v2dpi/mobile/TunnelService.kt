@@ -78,7 +78,12 @@ class TunnelService : VpnService() {
         val notifications = getSystemService(NotificationManager::class.java)
         notifications.createNotificationChannel(NotificationChannel(CHANNEL, "Подключение", NotificationManager.IMPORTANCE_LOW))
         try {
-            startForeground(ID, notification("Подключение…"), ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED)
+            val notice = notification("Подключение…")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(ID, notice, ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED)
+            } else {
+                startForeground(ID, notice)
+            }
             watchNetwork()
         } catch (_: RuntimeException) {
             // Consent can be revoked while the OS is starting the service.

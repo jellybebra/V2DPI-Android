@@ -22,7 +22,7 @@ cleanup() {
 }
 trap cleanup EXIT
 javac --release 11 -d "$localdir" scripts/RouteCheck.java
-"$ANDROID_HOME/build-tools/36.0.0/d8" --min-api 35 --lib "$platform" \
+"$ANDROID_HOME/build-tools/36.0.0/d8" --min-api 33 --lib "$platform" \
     --output "$localdir/probe.jar" "$localdir/RouteCheck.class"
 candidate="$(adb shell mktemp -d /data/local/tmp/v2dpi-route.XXXXXXXX | tr -d '\r')"
 case "$candidate" in

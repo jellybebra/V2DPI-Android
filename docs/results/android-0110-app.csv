@@ -1,0 +1,8 @@
+service,off_ms_or_stage,on_ms
+YouTube,TLS,535
+Discord,TLS,571
+X / Twitter,DNS,494
+Instagram,TCP,1513
+Facebook,TCP,1878
+SoundCloud,600,909
+GitHub,589,482
