@@ -120,8 +120,17 @@ fun Home(profile: Profile, state: Status, enabled: Boolean, toggle: () -> Unit,
                 PickerRow(Glyph.Layers, "Профиль", profile.preset.title, p.primary, choose, short)
                 DividerLine(76)
                 PickerRow(Glyph.Server,
-                    if (serverFailed && !profile.allVless) "Нет связи с VLESS" else "Сервер VLESS",
-                    profile.server?.name ?: "Добавить сервер",
+                    when {
+                        serverFailed && !profile.allVless -> "Нет связи с VLESS"
+                        profile.library.automatic -> "Автопереключение"
+                        else -> "Серверы и подписки"
+                    },
+                    when {
+                        !profile.library.automatic -> profile.server?.name ?: "Добавить сервер"
+                        !on || !profile.usesServer() -> profile.server?.name.orEmpty()
+                        serverFailed -> "Нет доступных серверов"
+                        else -> profile.library.byId[state.pool.active]?.name ?: "Выбор сервера…"
+                    },
                     if (serverFailed) p.warning else p.primary, server, short, profile.server == null)
             }
             Spacer(Modifier.height(if (short) 3.dp else 6.dp))

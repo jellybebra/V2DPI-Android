@@ -32,7 +32,7 @@ class ProfileTest {
 
     @Test fun onlyTheStorefrontUsesSteamPacing() {
         val store = "store.steampowered.com"
-        val p = Profile(preset = Preset.CUSTOM, server = parseServer(reality))
+        val p = Profile(preset = Preset.CUSTOM, library = ServerLibrary(parseServer(reality)))
         fun rules(profile: Profile) = JSONObject(networkOptions(profile, catalog)).getJSONObject("route")
             .getJSONArray("rules").let { rs -> (0 until rs.length()).map(rs::getJSONObject) }
         val defaults = rules(p)
@@ -75,7 +75,7 @@ class ProfileTest {
             val dns = JSONObject(networkOptions(p, catalog)).getJSONObject("dns")
             assertFalse(dns.toString().contains(host))
         }
-        val custom = Profile(preset = Preset.CUSTOM, server = parseServer(reality))
+        val custom = Profile(preset = Preset.CUSTOM, library = ServerLibrary(parseServer(reality)))
         for (route in Route.entries) {
             val expected = when (route) {
                 Route.DIRECT -> "direct"
@@ -116,12 +116,12 @@ class ProfileTest {
         // Telegram for Android also ships a DC2 bootstrap IP outside the published CIDRs.
         val ranges = app.getJSONArray("ip_cidr")
         assertTrue((0 until ranges.length()).any { ranges.getString(it) == "95.161.76.100/32" })
-        val withServer = rules(defaults.copy(server = parseServer(reality)))
+        val withServer = rules(defaults.copy(library = ServerLibrary(parseServer(reality))))
         assertEquals("telegram-ws", withServer.single { it.has("ip_cidr") }.getString("outbound"))
         val site = rules(defaults).first { it.toString().contains("t.me") }
         assertEquals("telegram-ws", site.getString("outbound"))
         assertEquals(443, site.getInt("port"))
-        val custom = Profile(preset = Preset.CUSTOM, server = parseServer(reality))
+        val custom = Profile(preset = Preset.CUSTOM, library = ServerLibrary(parseServer(reality)))
         val forced = custom.copy(custom = mapOf("t.me" to Route.VLESS, "static.licdn.com" to Route.DIRECT))
         assertEquals("vless", rules(forced).first { it.toString().contains("t.me") }.getString("outbound"))
         assertEquals("direct", rules(forced).first { it.toString().contains("static.licdn.com") }.getString("outbound"))
@@ -171,11 +171,11 @@ class ProfileTest {
         assertFalse(dns(cf).toString().contains("client_subnet"))
         assertFalse(dns(google).toString().contains("cloudflare-dns.com"))
         val server = parseServer(reality)
-        val full = dns(Profile(server = server, preset = Preset.FULL))
+        val full = dns(Profile(library = ServerLibrary(server), preset = Preset.FULL))
         assertFalse(full.toString().contains("evaluate"))
         assertFalse(full.toString().contains("discord-doh"))
         assertEquals("private-doh", full.getString("final"))
-        val manual = Profile(preset = Preset.CUSTOM, server = server,
+        val manual = Profile(preset = Preset.CUSTOM, library = ServerLibrary(server),
             custom = mapOf("abs.twimg.com" to Route.VLESS, "instagram.com" to Route.DIRECT))
         val all = dns(manual).getJSONArray("rules")
         for ((host, upstream) in listOf("abs.twimg.com" to "private-doh", "instagram.com" to "doh")) {
@@ -224,7 +224,7 @@ class ProfileTest {
         assertEquals("xtls-rprx-vision-udp443", out.getString("flow"))
         assertEquals("/path-a/more", out.getString("spider_x"))
         assertFalse(out.getJSONObject("tls").optBoolean("insecure"))
-        assertEquals(link, Profile.decode(Profile(server = server).encode()).server!!.link)
+        assertEquals(link, Profile.decode(Profile(library = ServerLibrary(server)).encode()).server!!.link)
         assertTrue(ech.contains('+'))
         for (encoded in listOf(ech, ech.replace("+", "%2B"), ech.trimEnd('='))) {
             val tls = parseServer(base + "tls&ech=" + encoded + "&fp=firefox").outbound()
@@ -240,7 +240,7 @@ class ProfileTest {
 
     @Test fun noInsecureFallbackOrSecretInErrors() {
         val wrong = listOf("http://x", base + "none", base + "tls&allowInsecure=1",
-            base + "tls&insecure=true", base + "tls&type=grpc", base + "tls&flow=wrong",
+            base + "tls&insecure=true", base + "tls&type=grpc&mode=wrong", base + "tls&flow=wrong",
             base + "tls&security=none", base + "reality", base + "tls&encryption=abc",
             base + "tls&pbk=abc", base + "tls&fp=broken", reality.replace(key, "short"),
             reality.replace("aabbccdd", "xyz"), base.replace(id, "bad") + "tls",
@@ -258,7 +258,7 @@ class ProfileTest {
 
     @Test fun desktopForeignExitsAreIsolatedFromSharedGoogleAndLocalServices() {
         val noServer = Profile()
-        val withServer = noServer.copy(server = parseServer(reality))
+        val withServer = noServer.copy(library = ServerLibrary(parseServer(reality)))
         val privateSites = setOf("openai", "claude", "gemini", "notion", "grok", "patreon", "medium")
         assertFalse(noServer.usesServer())
         assertTrue(withServer.usesServer())
@@ -341,11 +341,11 @@ class ProfileTest {
             if (section == "route")
                 assertEquals("reject", all.single { it.has("ip_cidr") }.getString("action"))
         }
-        assertTrue(again.copy(server = parseServer(reality)).usesServer())
+        assertTrue(again.copy(library = ServerLibrary(parseServer(reality))).usesServer())
     }
 
     @Test fun profileIsolationAndRemoval() {
-        val split = Profile(server = parseServer(reality), preset = Preset.CUSTOM,
+        val split = Profile(library = ServerLibrary(parseServer(reality)), preset = Preset.CUSTOM,
             routes = mapOf("youtube" to Route.VLESS, "twitter" to Route.DIRECT),
             custom = mapOf("example.net" to Route.VLESS, "a.example.net" to Route.DPI),
             excluded = setOf("app.example"), resolver = Resolver.GOOGLE, theme = Appearance.DARK)
@@ -354,7 +354,7 @@ class ProfileTest {
         assertEquals("Test VPN", p.server!!.name)
         val builtin = p.copy(preset = Preset.BUILTIN)
         assertTrue(builtin.usesServer())
-        assertEquals(networkOptions(Profile(server = p.server, resolver = Resolver.GOOGLE), catalog), networkOptions(builtin, catalog))
+        assertEquals(networkOptions(Profile(library = ServerLibrary(p.server), resolver = Resolver.GOOGLE), catalog), networkOptions(builtin, catalog))
         assertEquals(Route.DPI, builtin.route(catalog.byId.getValue("youtube")))
         val clean = p.clearServer()
         assertNull(clean.server)
@@ -369,7 +369,7 @@ class ProfileTest {
     }
 
     @Test fun orderingAndTransportScope() {
-        val p = Profile(preset = Preset.CUSTOM, server = parseServer(reality),
+        val p = Profile(preset = Preset.CUSTOM, library = ServerLibrary(parseServer(reality)),
             routes = mapOf("telegram" to Route.VLESS, "youtube" to Route.VLESS),
             custom = mapOf("videos.example.com" to Route.DPI, "test.videos.example.com" to Route.DIRECT))
         val config = JSONObject(networkOptions(p, catalog))
@@ -405,7 +405,7 @@ class ProfileTest {
     @Test fun resettingSavedOverridesIsIndependentOfActivePreset() {
         val profile = Profile(routes = mapOf("youtube" to Route.DIRECT))
         assertTrue(profile.hasRules())
-        assertFalse(Profile(preset = Preset.FULL, server = parseServer(reality)).hasRules())
+        assertFalse(Profile(preset = Preset.FULL, library = ServerLibrary(parseServer(reality))).hasRules())
     }
 
     @Test fun mobileHostExceptionCannotBypassVlessOrManualRoute() {
@@ -416,7 +416,7 @@ class ProfileTest {
         assertEquals("direct", direct.getString("outbound"))
         val names = direct.getJSONArray("domain")
         assertTrue((0 until names.length()).any { names.getString(it) == host })
-        val proxied = Profile(server = parseServer(reality), preset = Preset.CUSTOM,
+        val proxied = Profile(library = ServerLibrary(parseServer(reality)), preset = Preset.CUSTOM,
             routes = mapOf("soundcloud" to Route.VLESS))
         assertFalse(rules(proxied).toString().contains(host))
         assertFalse(rules(proxied.copy(preset = Preset.FULL)).toString().contains(host))
@@ -431,7 +431,7 @@ class ProfileTest {
             return (0 until list.length()).map(list::getJSONObject)
         }
         val example = "rr1---sn-aj5goc-5x.googlevideo.com"
-        val manual = Profile(preset = Preset.CUSTOM, server = parseServer(reality))
+        val manual = Profile(preset = Preset.CUSTOM, library = ServerLibrary(parseServer(reality)))
         for (section in listOf("route", "dns")) {
             val rule = rules(Profile(), section).single { it.has("domain_regex") }
             val names = rule.getJSONArray("domain_regex")
@@ -478,16 +478,23 @@ class ProfileTest {
     @Test fun writeEngineFixtures() {
         val dir = File("build/engine-fixtures").apply { mkdirs() }
         val server = parseServer(reality)
+        val nodes = ServerLibrary(server)
+            .add(parseServer(base + "tls&type=grpc&serviceName=test&mode=multi"))
+            .add(parseServer(base + "tls&type=xhttp&path=%2Fstream&mode=stream-one"))
+        val auto = nodes.copy(priority = nodes.suggestedOrder(), automatic = true)
         val cases = listOf(Profile(),
-            Profile(preset = Preset.FULL, server = server),
-            Profile(preset = Preset.FULL, server = parseServer(base + "tls&type=tcp&alpn=h2,http%2F1.1")),
-            Profile(preset = Preset.CUSTOM, routes = mapOf("telegram" to Route.VLESS, "discord" to Route.VLESS), server = server),
+            Profile(preset = Preset.FULL, library = ServerLibrary(server)),
+            Profile(preset = Preset.FULL, library = ServerLibrary(parseServer(base + "tls&type=tcp&alpn=h2,http%2F1.1"))),
+            Profile(preset = Preset.CUSTOM, routes = mapOf("telegram" to Route.VLESS, "discord" to Route.VLESS), library = ServerLibrary(server)),
             Profile(preset = Preset.CUSTOM, custom = (1..100).associate { "host$it.example.com" to Route.DPI }),
-            Profile(server = server),
+            Profile(library = ServerLibrary(server)),
             Profile(preset = Preset.CUSTOM, routes = mapOf("telegram" to Route.VLESS),
                 custom = mapOf("example.net" to Route.VLESS, "chatgpt.com" to Route.DIRECT)),
-            Profile(server = parseServer(base + "tls&ech=$ech&fp=firefox&flow=xtls-rprx-vision-udp443")),
-            Profile(server = parseServer(reality.replace("#", "&spx=%2Fprobe#"))))
+            Profile(library = ServerLibrary(parseServer(base + "tls&ech=$ech&fp=firefox&flow=xtls-rprx-vision-udp443"))),
+            Profile(library = ServerLibrary(parseServer(reality.replace("#", "&spx=%2Fprobe#")))),
+            Profile(library = auto),
+            Profile(library = auto, preset = Preset.FULL))
+        File(dir, "11.json").writeText(probeOptions(auto.order, Resolver.AUTO))
         for ((i, profile) in cases.withIndex()) File(dir, "$i.json").writeText(networkOptions(profile, catalog))
     }
 }

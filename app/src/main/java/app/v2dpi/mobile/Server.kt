@@ -5,6 +5,7 @@ import org.json.JSONObject
 import java.net.URI
 import java.net.URLDecoder
 import java.util.Base64
+import java.security.MessageDigest
 
 // Keep credentials out of generated toString(), logs, navigation and saved state.
 class Server internal constructor(
@@ -22,7 +23,21 @@ class Server internal constructor(
     private val shortId: String,
     private val spiderPath: String,
     private val echConfig: String,
+    private val verifyKey: String,
+    private val transport: LinkTransport,
 ) {
+    val transportName get() = transport.label
+
+    // A name or the order of query parameters does not change a connection.
+    // This key is local to the current process. The vault stores list positions.
+    val id: String by lazy {
+        val fields = listOf(host.lowercase(), port, uuid.lowercase(), security, serverName,
+            flow, fingerprint.orEmpty(), alpn.joinToString(","), publicKey.orEmpty(),
+            shortId.lowercase(), spiderPath, echConfig, verifyKey, transport.json().toString())
+        Base64.getUrlEncoder().withoutPadding().encodeToString(MessageDigest.getInstance("SHA-256")
+            .digest(fields.joinToString("\u0000").toByteArray()))
+    }
+
     fun outbound(): JSONObject = JSONObject().apply {
         put("type", "vless")
         put("tag", "vless")
@@ -31,6 +46,8 @@ class Server internal constructor(
         put("uuid", uuid)
         if (flow.isNotEmpty()) put("flow", flow)
         if (spiderPath.isNotEmpty()) put("spider_x", spiderPath)
+        if (transport.label != "TCP") put("link_transport", transport.json())
+        if (verifyKey.isNotEmpty()) put("verify_key", verifyKey)
         if (echConfig.isNotEmpty()) put("ech_config_list", echConfig)
         put("tls", JSONObject().apply {
             put("enabled", true)
@@ -49,6 +66,48 @@ class Server internal constructor(
     }
 }
 
+internal class LinkTransport(
+    val label: String, private val service: String, private val authority: String,
+    private val path: String, private val host: String, private val mode: String,
+) {
+    fun json() = JSONObject().apply {
+        put("type", label.lowercase())
+        if (service.isNotEmpty()) put("service", service)
+        if (authority.isNotEmpty()) put("authority", authority)
+        if (path.isNotEmpty()) put("path", path)
+        if (host.isNotEmpty()) put("host", host)
+        if (mode.isNotEmpty()) put("mode", mode)
+    }
+
+    companion object {
+        fun parse(q: Map<String, String>): LinkTransport {
+            val service = q["servicename"].orEmpty()
+            val authority = q["authority"].orEmpty().lowercase()
+            val path = q["path"].orEmpty()
+            val host = q["host"].orEmpty().lowercase()
+            val mode = q["mode"].orEmpty().lowercase()
+            require(listOf(service, authority, path, host, mode).all { it.length <= 2048 })
+            require(listOf(authority, host).all { it.matches(Regex("[a-z0-9.:\\[\\]-]*")) })
+            return when (q["type"].orEmpty().lowercase()) {
+                "", "raw", "tcp" -> {
+                    require(listOf(service, authority, path, host, mode).all(String::isEmpty))
+                    LinkTransport("TCP", "", "", "", "", "")
+                }
+                "grpc" -> {
+                    require(host.isEmpty() && path.isEmpty() && mode in listOf("", "gun", "multi"))
+                    LinkTransport("gRPC", service, authority, "", "", mode.ifEmpty { "gun" })
+                }
+                "xhttp", "splithttp" -> {
+                    require(service.isEmpty() && authority.isEmpty() &&
+                        mode in listOf("", "auto", "stream-up", "stream-one", "packet-up"))
+                    LinkTransport("XHTTP", "", "", path.ifEmpty { "/" }, host, mode.ifEmpty { "auto" })
+                }
+                else -> throw LinkError("Поддерживаются TCP, gRPC и XHTTP")
+            }
+        }
+    }
+}
+
 class LinkError(message: String) : IllegalArgumentException(message)
 
 fun parseServer(text: String): Server {
@@ -63,8 +122,9 @@ fun parseServer(text: String): Server {
 
 private fun parse(link: String): Server {
     if (!link.startsWith("vless://", ignoreCase = true)) throw LinkError("Нужна ссылка vless://")
-    require(link.length <= 4096 && link.none { it.isISOControl() })
-    val uri = URI(link)
+    require(link.length <= 16384 && link.none { it.isISOControl() })
+    val uri = URI(if ('#' in link) link.substringBefore('#') + "#" +
+        link.substringAfter('#').replace(" ", "%20").replace("#", "%23") else link)
     require(uri.rawPath.isNullOrEmpty() || uri.rawPath == "/")
     val host = requireNotNull(uri.host)
     val ipv4 = host.split('.').let { parts ->
@@ -84,12 +144,13 @@ private fun parse(link: String): Server {
         require(q.put(key, value) == null && value.none { it.isISOControl() })
     }
     val allowed = setOf("type", "headertype", "encryption", "security", "pbk", "sid", "fp",
-        "flow", "sni", "alpn", "spx", "ech", "allowinsecure", "insecure", "skipcertverify")
+        "flow", "sni", "alpn", "spx", "ech", "allowinsecure", "insecure", "skipcertverify",
+        "servicename", "authority", "path", "host", "mode", "pqv", "support-x25519mlkem768")
     if (q.keys.any { it !in allowed })
         throw LinkError("В ссылке есть неподдерживаемые параметры")
-    if (q["type"].orEmpty().lowercase() !in setOf("", "raw", "tcp") ||
-        q["headertype"].orEmpty() !in setOf("", "none") || q["encryption"].orEmpty() !in setOf("", "none")) {
-        throw LinkError("Поддерживается VLESS по TCP без дополнительного транспорта")
+    val transport = LinkTransport.parse(q)
+    if (q["headertype"].orEmpty() !in setOf("", "none") || q["encryption"].orEmpty() !in setOf("", "none")) {
+        throw LinkError("В ссылке нестандартное шифрование или заголовок")
     }
     if (listOf("allowinsecure", "insecure", "skipcertverify").any { q[it].orEmpty().lowercase() !in setOf("", "false", "0") })
         throw LinkError("Нужна ссылка с проверкой сертификата")
@@ -118,16 +179,20 @@ private fun parse(link: String): Server {
     val fingerprint = q["fp"]?.takeIf { it.isNotEmpty() } ?: if (security == "reality") "chrome" else null
     if (fingerprint != null && fingerprint !in setOf("chrome", "firefox", "safari", "ios", "android", "edge", "random", "randomized"))
         throw LinkError("Этот отпечаток TLS не поддерживается")
-    val pbk = q["pbk"]?.trimEnd('=')
+    val pbk = q["pbk"]?.trimEnd('=')?.replace('+', '-')?.replace('/', '_')
+    val verifyKey = q["pqv"].orEmpty().trimEnd('=')
+    val support = q["support-x25519mlkem768"]
     val sid = q["sid"].orEmpty()
     if (security == "reality") {
+        require(support == null || support in setOf("true", "false"))
+        if (verifyKey.isNotEmpty()) require(Base64.getUrlDecoder().decode(verifyKey).size == 1952)
         if (pbk == null || pbk.length != 43 || runCatching { Base64.getUrlDecoder().decode(pbk).size }.getOrNull() != 32 ||
             !sid.matches(Regex("(?:[a-fA-F0-9]{2}){0,8}"))) throw LinkError("Проверьте ключ и короткий ID REALITY")
     } else {
-        require(pbk.isNullOrBlank() && sid.isEmpty())
+        require(pbk.isNullOrBlank() && sid.isEmpty() && verifyKey.isEmpty() && support == null)
     }
     val name = uri.rawFragment?.let(::decode)?.replace(Regex("[\\p{Cc}\\p{Cf}]"), "")?.trim()
         ?.takeIf { it.isNotBlank() && !it.contains("://") }?.take(48) ?: host
     return Server(link, name, security.uppercase(), host, uri.port, uuid, sni, flow,
-        fingerprint, alpn, pbk.takeIf { security == "reality" }, sid, path, ech)
+        fingerprint, alpn, pbk.takeIf { security == "reality" }, sid, path, ech, verifyKey, transport)
 }

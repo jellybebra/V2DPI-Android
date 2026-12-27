@@ -59,7 +59,7 @@ data class Checks(
 
 // The synchronous resolver can outlive the entire check on a broken upstream.
 // Bind each query to exactly the same network as the subsequent TLS socket.
-private suspend fun resolve(network: Network, host: String): InetAddress? =
+internal suspend fun resolveAddresses(network: Network, host: String): List<InetAddress> =
     withTimeoutOrNull(3000L) {
         suspendCancellableCoroutine { continuation ->
             val cancel = CancellationSignal()
@@ -68,12 +68,12 @@ private suspend fun resolve(network: Network, host: String): InetAddress? =
                 DnsResolver.FLAG_NO_CACHE_LOOKUP,
                 Dispatchers.IO.asExecutor(), cancel, object : DnsResolver.Callback<List<InetAddress>> {
                     override fun onAnswer(answer: List<InetAddress>, rcode: Int) {
-                        continuation.resume(answer.firstOrNull { it.address.size == 4 && rcode == 0 })
+                        continuation.resume(answer.filter { it.address.size == 4 && rcode == 0 })
                     }
-                    override fun onError(error: DnsResolver.DnsException) = continuation.resume(null)
+                    override fun onError(error: DnsResolver.DnsException) = continuation.resume(emptyList())
                 })
         }
-    }
+    }.orEmpty()
 
 // A new connection on the selected Android network, without browser cookies,
 // credentials or redirections. Test the response body too, up to 32 KiB.
@@ -85,7 +85,7 @@ suspend fun checkHost(target: Target, network: Network): Result {
     var bytes = 0
     var code: Int? = null
     try {
-        val address = resolve(network, target.host) ?: return Result(stage, elapsed())
+        val address = resolveAddresses(network, target.host).firstOrNull() ?: return Result(stage, elapsed())
         stage = "TCP"
         network.socketFactory.createSocket().use { raw ->
             raw.connect(InetSocketAddress(address, 443), minOf(budget(), 3600))

@@ -62,7 +62,7 @@ fun RouteChoices(selected: Route, hasServer: Boolean, service: Service? = null, 
 @Composable
 fun Popup(
     type: Panel, profile: Profile, model: AppModel, picked: String, close: () -> Unit,
-    next: (Panel) -> Unit, add: (String) -> Unit, routes: () -> Unit,
+    add: (String) -> Unit, routes: () -> Unit,
 ) {
     val p = paint
     val current = model.catalog.byId[picked]
@@ -93,8 +93,6 @@ fun Popup(
                 Panel.ROUTE -> current?.title ?: "Маршрут"
                 Panel.DNS -> "DNS через HTTPS"
                 Panel.THEME -> "Тема"
-                Panel.SERVER -> "Сервер VLESS"
-                Panel.REMOVE -> "Удалить сервер?"
                 Panel.RESET -> "Сбросить маршруты?"
             }
             Row(Modifier.padding(start = 6.dp, end = 6.dp, bottom = 18.dp),
@@ -116,7 +114,7 @@ fun Popup(
                         change { it.copy(preset = Preset.CUSTOM) }
                         routes()
                     }
-                    Choice("Всё через VLESS", profile.server?.name ?: "Сначала добавьте сервер",
+                    Choice("Всё через VLESS", if (profile.library.automatic) "Автопереключение" else profile.server?.name ?: "Сначала добавьте сервер",
                         profile.allVless, Glyph.Server, p.primary) {
                         if (profile.server == null) add("full")
                         else change { it.copy(preset = Preset.FULL) }
@@ -141,24 +139,6 @@ fun Popup(
                             p.faint, Modifier.padding(12.dp), lines = 3)
                     }
                 }
-                Panel.SERVER -> {
-                    val server = profile.server
-                    if (server != null) {
-                        Row(Modifier.fillMaxWidth().background(p.well, RoundedCornerShape(18.dp)).padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            TintIcon(Glyph.Server, p.primary)
-                            Spacer(Modifier.width(14.dp))
-                            Column(Modifier.weight(1f)) {
-                                Line(server.name, 16, FontWeight.Bold)
-                                Line("TCP · " + server.security, 13, FontWeight.Medium, p.faint)
-                            }
-                        }
-                        Spacer(Modifier.height(9.dp))
-                        OptionRow(Glyph.Layers, "Профиль", profile.preset.title) { next(Panel.PRESET) }
-                        OptionRow(Glyph.Refresh, "Заменить сервер") { add("") }
-                        OptionRow(Glyph.Trash, "Удалить сервер", color = p.warning) { next(Panel.REMOVE) }
-                    }
-                }
                 Panel.DNS -> Resolver.entries.forEach { d ->
                     val hint = if (d == Resolver.AUTO) "Обычно Cloudflare, для части сайтов — Google" else d.address
                     Choice(d.label, hint, d == profile.resolver) { change { it.copy(resolver = d) } }
@@ -166,20 +146,12 @@ fun Popup(
                 Panel.THEME -> Appearance.entries.forEach { theme ->
                     Choice(theme.label, "", theme == profile.theme) { change { it.copy(theme = theme) } }
                 }
-                Panel.REMOVE, Panel.RESET -> {
-                    val remove = type == Panel.REMOVE
-                    Line(when {
-                        !remove -> "Свои домены и изменения для сервисов будут удалены. Сервер сохранится."
-                        profile.allVless -> "Включится встроенный профиль. Сервисы с маршрутом VLESS будут недоступны."
-                        else -> "Маршруты сохранятся. Подключения через VLESS будут заблокированы до добавления сервера."
-                    },
+                Panel.RESET -> {
+                    Line("Свои домены и изменения для сервисов будут удалены. Серверы и подписки сохранятся.",
                         15, FontWeight.Medium, p.faint, Modifier.padding(horizontal = 8.dp), 5)
                     Spacer(Modifier.height(21.dp))
-                    MainButton(if (remove) "Удалить сервер" else "Сбросить маршруты") {
-                        change {
-                            if (remove) it.clearServer()
-                            else it.copy(preset = Preset.BUILTIN, custom = emptyMap(), routes = emptyMap())
-                        }
+                    MainButton("Сбросить маршруты") {
+                        change { it.copy(preset = Preset.BUILTIN, custom = emptyMap(), routes = emptyMap()) }
                     }
                     TextButton(onClick = close, modifier = Modifier.fillMaxWidth()) { Line("Отмена") }
                 }

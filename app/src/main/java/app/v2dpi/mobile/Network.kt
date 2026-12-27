@@ -36,7 +36,12 @@ fun networkOptions(profile: Profile, catalog: Catalog): String {
     if (profile.usesServer()) {
         val server = requireNotNull(profile.server)
         servers.put(dns("private-doh").put("detour", "vless"))
-        outbounds.put(server.outbound())
+        if (profile.library.automatic) {
+            val tags = profile.library.order.mapIndexed { i, member ->
+                "member-$i".also { outbounds.put(member.outbound().put("tag", it)) }
+            }
+            outbounds.put(obj("type" to "priority", "tag" to "vless", "outbounds" to tags))
+        } else outbounds.put(server.outbound())
     }
 
     val rules = JSONArray()
@@ -204,4 +209,20 @@ fun networkOptions(profile: Profile, catalog: Catalog): String {
         )
     )
     return network.toString().also { require(it.toByteArray().size < 256 * 1024) }
+}
+
+// A separate short-lived engine, no TUN and no listeners. It uses the same
+// DNS, TLS and VLESS implementation as the running profile.
+fun probeOptions(nodes: List<Server>, resolver: Resolver): String {
+    require(nodes.size in 1..ServerLibrary.MAX_AUTO)
+    val outputs = JSONArray().put(obj("type" to "direct", "tag" to "direct"))
+    nodes.forEachIndexed { i, server -> outputs.put(server.outbound().put("tag", "member-$i")) }
+    return obj(
+        "log" to obj("disabled" to true),
+        "dns" to obj("servers" to listOf(obj("type" to "https", "tag" to "doh", "server" to resolver.address,
+            "tls" to obj("enabled" to true, "server_name" to resolver.tlsName))),
+            "strategy" to "ipv4_only", "final" to "doh"),
+        "outbounds" to outputs,
+        "route" to obj("auto_detect_interface" to true, "default_domain_resolver" to "doh", "final" to "direct"),
+    ).toString()
 }

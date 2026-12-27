@@ -6,7 +6,6 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.*
 import android.os.*
-import android.system.Os
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -20,12 +19,14 @@ enum class Phase { Down, Starting, Up, Stopping }
 data class Status(
     val phase: Phase = Phase.Down, val started: Long = 0,
     val problem: String? = null, val serverFailed: Boolean = false,
+    val pool: PoolState = PoolState(), val members: List<PoolMember> = emptyList(),
 )
 data class Totals(
     val download: Long = 0, val upload: Long = 0,
     val direct: Long = 0, val dpi: Long = 0, val vless: Long = 0
 )
 object Tunnel {
+    @Volatile internal var protect: ((Int) -> Boolean)? = null
     val totals = MutableStateFlow(Totals())
     val samples = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     const val STOP = "app.v2dpi.mobile.STOP"
@@ -50,6 +51,7 @@ class TunnelService : VpnService() {
 
     override fun onCreate() {
         super.onCreate()
+        Tunnel.protect = { fd -> protect(fd) }
         worker.launch { Tunnel.samples.collect { running?.sample() } }
     }
 
@@ -83,7 +85,7 @@ class TunnelService : VpnService() {
                 running = s
                 previous?.close()
                 if (id != request) return@launch
-                Tunnel.state.value = Status(Phase.Up, SystemClock.elapsedRealtime())
+                Tunnel.state.value = Status(Phase.Up, SystemClock.elapsedRealtime(), members = s.members)
                 if (notifications.areNotificationsEnabled()) {
                     notifications.notify(ID, notification("Подключено"))
                 }
@@ -157,10 +159,13 @@ class TunnelService : VpnService() {
         worker.launch { running?.close(); running = null; worker.cancel() }
         if (Tunnel.state.value.phase != Phase.Down) Tunnel.state.value = Status()
         Tunnel.totals.value = Totals()
+        Tunnel.protect = null
         super.onDestroy()
     }
 
     private inner class Session {
+        var members = emptyList<PoolMember>()
+            private set
         private var process: java.lang.Process? = null
         private val socket = LocalSocket()
         private val bridge = File(cacheDir, "vpn-${System.nanoTime()}.sock")
@@ -168,18 +173,10 @@ class TunnelService : VpnService() {
 
         fun start(id: Int) {
             val profile = Vault.read(this@TunnelService)
+            members = profile.library.labels()
             val config = networkOptions(profile, loadCatalog(this@TunnelService))
-            val native = File(applicationInfo.nativeLibraryDir, "libv2dpi.so")
-            val p = ProcessBuilder(native.path, bridge.path).directory(cacheDir).start()
+            val p = startEngine(bridge.path)
             process = p
-            thread(name = "engine-stderr", isDaemon = true) {
-                runCatching {
-                    p.errorStream.use { stream ->
-                        val buffer = ByteArray(2048)
-                        while (stream.read(buffer) != -1) Unit
-                    }
-                }
-            }
             val watchdog = Handler(Looper.getMainLooper())
             val timeout = Runnable { p.destroyForcibly() }
             watchdog.postDelayed(timeout, 12_000)
@@ -210,7 +207,9 @@ class TunnelService : VpnService() {
                 socket.outputStream.write('T'.code)
                 socket.setFileDescriptorsForSend(null)
                 thread(name = "socket-exemptions", isDaemon = true) {
-                    runCatching { protectConnections() }
+                    runCatching {
+                        socket.handleSockets { fd -> ParcelFileDescriptor.dup(fd).use { protect(it.fd) } }
+                    }
                     if (p.isAlive) p.destroy()
                 }
                 check(signals.readLine() == "READY")
@@ -221,6 +220,10 @@ class TunnelService : VpnService() {
                                 if (id != request) break
                                 if (line == "SERVER_FAILED" || line == "SERVER_RECOVERED") {
                                     reportServer(id, line == "SERVER_FAILED")
+                                    continue
+                                }
+                                if (line.startsWith("POOL ")) {
+                                    reportPool(id, line)
                                     continue
                                 }
                                 if (!line.startsWith("STATS ")) continue
@@ -248,17 +251,28 @@ class TunnelService : VpnService() {
             }
         }
 
-        private fun protectConnections() {
-            val input = socket.inputStream
-            val output = socket.outputStream
-            while (input.read() == 'P'.code) {
-                val originals = socket.ancillaryFileDescriptors ?: break
-                val ok = try {
-                    ParcelFileDescriptor.dup(originals.single()).use { protect(it.fd) }
-                } finally { originals.forEach { Os.close(it) } }
-                output.write(if (ok) 1 else 0)
+        private fun reportPool(id: Int, line: String) {
+            worker.launch {
+                if (id != request || running !== this@Session) return@launch
+                val state = Tunnel.state.value
+                val old = state.pool
+                val pool = runCatching { old.receive(line, state.members, System.currentTimeMillis()) }.getOrNull()
+                    ?: return@launch
+                val failed = pool.checked != 0L && pool.active == null
+                val changed = old.active != pool.active || (old.checked == 0L) != (pool.checked == 0L)
+                Tunnel.state.update {
+                    if (it.phase == Phase.Up && id == request) it.copy(serverFailed = failed, pool = pool) else it
+                }
+                if (!changed || id != request) return@launch
+                val notifications = getSystemService(NotificationManager::class.java)
+                if (notifications.areNotificationsEnabled()) {
+                    val name = state.members.firstOrNull { it.id == pool.active }?.name
+                    val label = name?.let { "Авто · $it" } ?: if (failed) "Нет связи с VLESS" else "Выбор сервера…"
+                    notifications.notify(ID, notification(label))
+                }
             }
         }
+
         fun changed() = signal("network")
         fun sample() = signal("stats")
         private fun signal(command: String) {

@@ -40,8 +40,10 @@ import (
 // Only the transport of the configured server is handed to it.
 type serverOptions struct {
 	option.VLESSOutboundOptions
-	SpiderX string `json:"spider_x,omitempty"`
-	ECH     string `json:"ech_config_list,omitempty"`
+	Transport linkTransport `json:"link_transport,omitempty"`
+	VerifyKey string        `json:"verify_key,omitempty"`
+	SpiderX   string        `json:"spider_x,omitempty"`
+	ECH       string        `json:"ech_config_list,omitempty"`
 }
 
 type quietLog struct{}
@@ -60,8 +62,15 @@ type serverDialer struct {
 type vpnDialer struct{}
 
 func (vpnDialer) DestIpAddress() xn.IP { return nil }
-func (vpnDialer) Dial(ctx context.Context, _ xn.Address, dest xn.Destination, _ *internet.SocketConfig) (net.Conn, error) {
+func (vpnDialer) Dial(ctx context.Context, _ xn.Address, dest xn.Destination, sock *internet.SocketConfig) (net.Conn, error) {
 	d, ok := ctx.Value(dialKey{}).(*serverDialer)
+	if sock != nil && sock.Mark != 0 {
+		value, found := transportDialers.Load(sock.Mark)
+		if !found || (ok && d != value) {
+			return nil, errors.New("unregistered VLESS transport")
+		}
+		d, ok = value.(*serverDialer)
+	}
 	if !ok || d == nil || dest.Address == nil || dest.Network != xn.Network_TCP ||
 		dest.Port != xn.Port(d.addr.Port) || !strings.EqualFold(dest.Address.String(), d.addr.AddrString()) {
 		return nil, errors.New("invalid VLESS endpoint")
@@ -82,6 +91,10 @@ func init() {
 }
 
 func desktopConfig(o serverOptions) (*core.Config, error) {
+	return buildDesktopConfig(o, 0)
+}
+
+func buildDesktopConfig(o serverOptions, id int32) (*core.Config, error) {
 	tls := o.TLS
 	if tls == nil || !tls.Enabled || tls.Insecure || tls.ServerName == "" || o.UUID == "" || o.Server == "" || o.ServerPort == 0 {
 		return nil, errors.New("missing secure VLESS options")
@@ -110,12 +123,17 @@ func desktopConfig(o serverOptions) (*core.Config, error) {
 		if !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") || strings.ContainsAny(path, "?#\\\x00\r\n") {
 			return nil, errors.New("invalid REALITY path")
 		}
+		verify, err := base64.RawURLEncoding.DecodeString(o.VerifyKey)
+		if err != nil || len(verify) != 0 && len(verify) != 1952 {
+			return nil, errors.New("invalid REALITY verification key")
+		}
 		sec = serial.ToTypedMessage(&reality.Config{
-			ServerName: tls.ServerName, PublicKey: pk, ShortId: sid, Fingerprint: fp,
+			Mldsa65Verify: verify,
+			ServerName:    tls.ServerName, PublicKey: pk, ShortId: sid, Fingerprint: fp,
 			SpiderX: path, SpiderY: make([]int64, 10),
 		})
 	} else {
-		if o.SpiderX != "" {
+		if o.SpiderX != "" || o.VerifyKey != "" {
 			return nil, errors.New("unexpected REALITY path")
 		}
 		if o.ECH != "" {
@@ -147,6 +165,9 @@ func desktopConfig(o serverOptions) (*core.Config, error) {
 		ProtocolName: "tcp", SecurityType: sec.Type,
 		SecuritySettings: []*serial.TypedMessage{sec},
 	}
+	if err := o.Transport.configure(stream, id); err != nil {
+		return nil, err
+	}
 	return &core.Config{
 		App: []*serial.TypedMessage{
 			serial.ToTypedMessage(&dispatcher.Config{}),
@@ -163,12 +184,17 @@ func desktopConfig(o serverOptions) (*core.Config, error) {
 
 type desktopVLESS struct {
 	outbound.Adapter
-	client    *core.Instance
-	transport serverDialer
+	client      *core.Instance
+	transport   serverDialer
+	transportID int32
 }
 
 func newDesktopVLESS(ctx context.Context, tag string, o serverOptions, s *serverSignal) (adapter.Outbound, error) {
-	cfg, err := desktopConfig(o)
+	var id int32
+	if o.Transport.Type != "" {
+		id = transportID.Add(1)
+	}
+	cfg, err := buildDesktopConfig(o, id)
 	if err != nil {
 		return nil, err
 	}
@@ -181,15 +207,20 @@ func newDesktopVLESS(ctx context.Context, tag string, o serverOptions, s *server
 		return nil, errors.New("invalid Xray client configuration")
 	}
 	return &desktopVLESS{
-		Adapter:   outbound.NewAdapterWithDialerOptions("vless", tag, o.Network.Build(), o.DialerOptions),
-		client:    client,
-		transport: serverDialer{net: d, addr: o.ServerOptions.Build(), signal: s},
+		Adapter:     outbound.NewAdapterWithDialerOptions("vless", tag, o.Network.Build(), o.DialerOptions),
+		client:      client,
+		transportID: id,
+		transport:   serverDialer{net: d, addr: o.ServerOptions.Build(), signal: s},
 	}, nil
 }
 
 func (d *desktopVLESS) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 	if stage == adapter.StartStateInitialize {
 		scope.Add(d.client.Close)
+		if d.transportID != 0 {
+			transportDialers.Store(d.transportID, &d.transport)
+			scope.Add(func() error { transportDialers.Delete(d.transportID); return nil })
+		}
 	}
 	if stage == adapter.StartStateStart {
 		return d.client.Start()

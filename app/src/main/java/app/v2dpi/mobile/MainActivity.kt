@@ -1,5 +1,6 @@
 package app.v2dpi.mobile
 
+import android.content.Intent
 import android.net.VpnService
 import android.os.Bundle
 import androidx.activity.*
@@ -18,9 +19,28 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collectLatest
+
+private class SharedLink(val value: String)
 
 class MainActivity : ComponentActivity() {
+    private var shared by mutableStateOf<SharedLink?>(null)
+
+    // Accept one plain-text link. No URI grants, automatic fetch or selection.
+    // Replace the incoming Intent immediately and keep the draft out of saved state.
+    private fun receive(incoming: Intent, fresh: Boolean) {
+        if (incoming.action != Intent.ACTION_SEND) return
+        setIntent(Intent(this, MainActivity::class.java).setAction(Intent.ACTION_MAIN))
+        if (!fresh || incoming.type != "text/plain") return
+        val text = runCatching { incoming.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() }.getOrNull()
+        shared = SharedLink(sharedLink(text).orEmpty())
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        receive(intent, true)
+    }
+
     private val model by viewModels<AppModel>()
     private val permission = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (it.resultCode == RESULT_OK) start()
@@ -42,6 +62,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        receive(intent, savedInstanceState == null)
         enableEdgeToEdge()
         setContent {
             val current by model.profile.collectAsStateWithLifecycle()
@@ -52,7 +73,7 @@ class MainActivity : ComponentActivity() {
                     contentAlignment = Alignment.TopCenter) {
                     when {
                         error -> Box(Modifier.safeDrawingPadding()) { Recovery(model) }
-                        profile != null -> App(model, profile, ::toggle)
+                        profile != null -> App(model, profile, ::toggle, shared) { shared = null }
                         else -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                     }
                 }
@@ -65,8 +86,8 @@ enum class Tab(val title: String, val icon: Glyph) {
     HOME("Главная", Glyph.Home), RULES("Маршруты", Glyph.Layers), CHECKS("Проверка", Glyph.Pulse)
 }
 
-enum class Screen { MAIN, SETTINGS, APPS, SERVER, CUSTOM, NOTICES }
-enum class Panel { PRESET, SERVER, ROUTE, DNS, THEME, REMOVE, RESET }
+enum class Screen { MAIN, SETTINGS, APPS, SERVER, SERVERS, PRIORITY, EVENTS, CUSTOM, NOTICES }
+enum class Panel { PRESET, ROUTE, DNS, THEME, RESET }
 
 @Composable
 private fun Recovery(model: AppModel) {
@@ -79,24 +100,26 @@ private fun Recovery(model: AppModel) {
     }
     if (confirm) AlertDialog(onDismissRequest = { confirm = false },
         title = { Text("Сбросить настройки?") },
-        text = { Text("Сохранённый сервер и маршруты будут удалены.") },
+        text = { Text("Серверы, подписки и маршруты будут удалены.") },
         confirmButton = { TextButton(onClick = { confirm = false; model.reload(true) }) { Text("Сбросить") } },
         dismissButton = { TextButton(onClick = { confirm = false }) { Text("Отмена") } })
 }
 
 @Composable
-private fun App(model: AppModel, profile: Profile, toggle: () -> Unit) {
+private fun App(model: AppModel, profile: Profile, toggle: () -> Unit, shared: SharedLink?, clearShared: () -> Unit) {
     var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
     var screen by rememberSaveable { mutableStateOf(Screen.MAIN) }
     var panel by remember { mutableStateOf<Panel?>(null) }
     var picked by rememberSaveable { mutableStateOf("") }
     var resumeAfterServer by rememberSaveable { mutableStateOf("") }
+    var editing by rememberSaveable { mutableStateOf<String?>(null) }
+    var fromSettings by rememberSaveable { mutableStateOf(false) }
     val state by Tunnel.state.collectAsStateWithLifecycle()
     val saving by model.saving.collectAsStateWithLifecycle()
     val drafts = rememberSaveableStateHolder()
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(model) {
-        model.messages.collect { launch { snackbar.showSnackbar(it) } }
+        model.messages.collectLatest { snackbar.showSnackbar(it) }
     }
     fun close() { panel = null }
     fun back() {
@@ -106,8 +129,19 @@ private fun App(model: AppModel, profile: Profile, toggle: () -> Unit) {
             Screen.APPS, Screen.NOTICES -> screen = Screen.SETTINGS
             Screen.CUSTOM -> { drafts.removeState("domain"); screen = Screen.MAIN }
             Screen.SERVER -> {
-                screen = if (resumeAfterServer == "custom") Screen.CUSTOM else Screen.MAIN
+                clearShared()
+                screen = when (resumeAfterServer) {
+                    "custom" -> Screen.CUSTOM
+                    "list" -> Screen.SERVERS
+                    else -> Screen.MAIN
+                }
+                editing = null
                 resumeAfterServer = ""
+            }
+            Screen.PRIORITY, Screen.EVENTS -> screen = Screen.SERVERS
+            Screen.SERVERS -> {
+                screen = if (fromSettings) Screen.SETTINGS else Screen.MAIN
+                fromSettings = false
             }
             else -> screen = Screen.MAIN
         }
@@ -118,7 +152,16 @@ private fun App(model: AppModel, profile: Profile, toggle: () -> Unit) {
         screen = Screen.SERVER
     }
     fun server() {
-        if (profile.server == null) addServer() else panel = Panel.SERVER
+        fromSettings = false
+        if (profile.server == null) addServer() else screen = Screen.SERVERS
+    }
+    LaunchedEffect(shared) {
+        if (shared != null) {
+            editing = null
+            fromSettings = false
+            tab = Tab.HOME
+            addServer()
+        }
     }
     BackHandler(enabled = tab != Tab.HOME || screen != Screen.MAIN || panel != null, onBack = ::back)
 
@@ -142,26 +185,40 @@ private fun App(model: AppModel, profile: Profile, toggle: () -> Unit) {
                 }
                 Navigation(tab) { tab = it }
             }
-            Screen.SETTINGS -> Settings(profile, ::back, { panel = it }, { screen = it })
+            Screen.SETTINGS -> Settings(profile, ::back, { panel = it }) {
+                fromSettings = it == Screen.SERVERS
+                screen = it
+            }
             Screen.NOTICES -> Notices(::back)
             Screen.APPS -> AppsPage(model, profile, ::back)
             Screen.CUSTOM -> drafts.SaveableStateProvider("domain") {
                 DomainPage(model, profile, picked, ::back) { addServer("custom") }
             }
-            Screen.SERVER -> ImportPage(profile, ::back) { value ->
-                val after = resumeAfterServer
-                resumeAfterServer = ""
-                model.save { it.copy(server = value, preset = if (after == "full") Preset.FULL else it.preset) }
-                screen = if (after == "custom") Screen.CUSTOM else Screen.MAIN
-                if (after == "route") panel = Panel.ROUTE
-                if (after.isBlank()) panel = Panel.PRESET
+            Screen.SERVERS -> ServersPage(model.servers, profile, state, ::back,
+                edit = { id -> editing = id; addServer("list") },
+                priority = { screen = Screen.PRIORITY }, history = { screen = Screen.EVENTS })
+            Screen.PRIORITY -> PriorityPage(model.servers, profile.library, ::back)
+            Screen.EVENTS -> EventsPage(state.pool, ::back)
+            Screen.SERVER -> key(shared) {
+                ImportPage(model.servers, editing, shared?.value, resumeAfterServer == "full", ::back) {
+                    val after = resumeAfterServer
+                    resumeAfterServer = ""
+                    editing = null
+                    clearShared()
+                    screen = when (after) {
+                        "custom" -> Screen.CUSTOM
+                        "route", "full" -> Screen.MAIN
+                        else -> Screen.SERVERS
+                    }
+                    if (after == "route") panel = Panel.ROUTE
+                }
             }
         }
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter)
             .padding(horizontal = 10.dp).padding(bottom = if (screen == Screen.MAIN) 90.dp else 12.dp))
     }
     panel?.let {
-        Popup(it, profile, model, picked, ::close, { next -> panel = next }, ::addServer,
+        Popup(it, profile, model, picked, ::close, ::addServer,
             { tab = Tab.RULES })
     }
 }

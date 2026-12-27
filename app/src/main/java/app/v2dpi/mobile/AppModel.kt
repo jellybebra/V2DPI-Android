@@ -50,20 +50,39 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    val servers = ServerActions(app, viewModelScope, profile, messages, ::commit)
+
     fun save(change: (Profile) -> Profile) {
         viewModelScope.launch {
-            lock.withLock {
-                val current = profile.value ?: return@withLock
-                val next = change(current)
-                if (next == current) return@withLock
-                saving.value = true
-                try {
-                    val reconnect = current.copy(theme = next.theme) != next
+            try { commit(change) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { messages.tryEmit("Не удалось применить настройки") }
+        }
+    }
+
+    private suspend fun commit(change: (Profile) -> Profile) {
+        lock.withLock {
+            val current = profile.value ?: throw LinkError("Настройки ещё загружаются")
+            val next = change(current)
+            if (next == current) return@withLock
+            saving.value = true
+            try {
+                val reconnect = !current.sameConnection(next)
+                // Cancellation may stop an import up to this point. Once the atomic
+                // write starts, publish the same snapshot to the UI and service.
+                withContext(NonCancellable) {
                     withContext(Dispatchers.IO) {
                         networkOptions(next, catalog)
                         Vault.write(app, next)
                     }
                     profile.value = next
+                    if (!reconnect && current.library != next.library) {
+                        val labels = next.library.labels()
+                        Tunnel.state.update { state ->
+                            if (state.members.map { it.id } == labels.map { it.id }) state.copy(members = labels)
+                            else state
+                        }
+                    }
                     if (reconnect) {
                         stopCheck()
                         checks.update { it.copy(on = emptyMap()) }
@@ -71,12 +90,8 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
                             Tunnel.start(app, restart = true)
                         }
                     }
-                } catch (_: Exception) {
-                    messages.tryEmit("Не удалось применить настройки")
-                } finally {
-                    saving.value = false
                 }
-            }
+            } finally { saving.value = false }
         }
     }
 

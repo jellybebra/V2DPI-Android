@@ -23,6 +23,7 @@ import (
 	"golang.org/x/sys/unix"
 	"net"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -34,6 +35,7 @@ func build(raw []byte, p *platform, signals *serverSignal) (*box.Box, error) {
 	outbound.Register[option.DirectOutboundOptions](out, "mobile", newMobile)
 	outbound.Register[option.DirectOutboundOptions](out, "telegram-ws", newTelegram)
 	outbound.Register[serverOptions](out, "vless", signals.create)
+	outbound.Register[priorityOptions](out, "priority", signals.newPriority)
 	dnsRegistry := dns.NewTransportRegistry()
 	transport.RegisterUDP(dnsRegistry)
 	transport.RegisterHTTPS(dnsRegistry)
@@ -46,7 +48,7 @@ func build(raw []byte, p *platform, signals *serverSignal) (*box.Box, error) {
 	}
 	return box.New(box.Options{Context: ctx, Options: options})
 }
-func handshake(p *platform, socket string) error {
+func handshake(p *platform, socket string, probe bool) error {
 	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
 	if err != nil {
 		return err
@@ -66,7 +68,10 @@ func handshake(p *platform, socket string) error {
 	if err != nil {
 		return err
 	}
-	if n != 1 || data[0] != 'T' || flags&unix.MSG_CTRUNC != 0 {
+	if probe && n == 1 && data[0] == 'B' && lenCtl == 0 && flags&unix.MSG_CTRUNC == 0 {
+		return conn.SetDeadline(time.Time{})
+	}
+	if probe || n != 1 || data[0] != 'T' || flags&unix.MSG_CTRUNC != 0 {
 		return os.ErrInvalid
 	}
 	m, err := unix.ParseSocketControlMessage(ctl[:lenCtl])
@@ -90,6 +95,9 @@ func run() error {
 	if !scanner.Scan() {
 		return os.ErrInvalid
 	}
+	if os.Args[1] == "subscription" {
+		return subscriptionCLI(scanner, os.Stdout)
+	}
 	p := &platform{}
 	signals := &serverSignal{}
 	instance, err := build(scanner.Bytes(), p, signals)
@@ -101,7 +109,8 @@ func run() error {
 		fmt.Println("OK")
 		return nil
 	}
-	if err = handshake(p, os.Args[1]); err != nil {
+	probe := strings.HasPrefix(os.Args[1], "probe:")
+	if err = handshake(p, strings.TrimPrefix(os.Args[1], "probe:"), probe); err != nil {
 		return fmt.Errorf("bridge: %w", err)
 	}
 	defer p.bridge.Close()
@@ -110,8 +119,16 @@ func run() error {
 	if err = instance.Start(); err != nil {
 		return fmt.Errorf("start: %w", err)
 	}
+	if probe {
+		return runProbes(instance.Outbound(), os.Stdout)
+	}
 	fmt.Println("READY")
 	signals.start(os.Stdout)
+	if pool := signals.pool; pool != nil {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go pool.monitor(ctx, os.Stdout, publicTargets.check, 10*time.Second, startupPriorityWindow)
+	}
 
 	for scanner.Scan() {
 		switch scanner.Text() {
@@ -121,6 +138,9 @@ func run() error {
 			fmt.Println(totals.line())
 		case "network":
 			instance.Router().ResetNetwork()
+			if signals.pool != nil {
+				signals.pool.changed()
+			}
 		}
 	}
 	return scanner.Err()

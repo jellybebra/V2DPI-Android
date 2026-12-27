@@ -78,12 +78,13 @@ class Catalog(json: String) {
 data class Profile(
     val routes: Map<String, Route> = emptyMap(),
     val custom: Map<String, Route> = emptyMap(),
-    val server: Server? = null,
+    val library: ServerLibrary = ServerLibrary(),
     val preset: Preset = Preset.BUILTIN,
     val resolver: Resolver = Resolver.AUTO,
     val excluded: Set<String> = emptySet(),
     val theme: Appearance = Appearance.SYSTEM,
 ) {
+    val server get() = library.preferred
     val allVless get() = preset == Preset.FULL
     fun route(service: Service) = when (preset) {
         Preset.FULL -> Route.VLESS
@@ -94,13 +95,21 @@ data class Profile(
         Route.VLESS in routes.values || Route.VLESS in custom.values || Catalog.foreign.any { it !in routes })
     fun hasRules() = custom.isNotEmpty() || routes.isNotEmpty()
     // A missing server must not turn a private route into an ordinary connection.
-    fun clearServer() = copy(server = null, preset = if (allVless) Preset.BUILTIN else preset)
+    fun withLibrary(value: ServerLibrary) = copy(library = value,
+        preset = if (allVless && value.nodes.isEmpty()) Preset.BUILTIN else preset)
+    fun clearServer() = withLibrary(ServerLibrary())
+
+    fun sameConnection(other: Profile): Boolean {
+        if (copy(theme = other.theme, library = other.library) != other) return false
+        if (!usesServer() && !other.usesServer()) return true
+        return library.activeNodes.map { it.id } == other.library.activeNodes.map { it.id }
+    }
 
     fun encode(): String = JSONObject().apply {
-        put("version", 1)
+        put("version", 2)
         put("routes", JSONObject(routes.mapValues { it.value.name }))
         put("custom", JSONObject(custom.mapValues { it.value.name }))
-        server?.let { put("server", it.link) }
+        put("library", library.json())
         put("preset", preset.name)
         put("resolver", resolver.name)
         put("excluded", JSONArray(excluded.toList()))
@@ -112,13 +121,15 @@ data class Profile(
 
         fun decode(raw: String): Profile {
             val obj = JSONObject(raw)
-            require(obj.getInt("version") == 1)
+            val version = obj.getInt("version")
+            require(version in 1..2)
             fun rules(key: String) = obj.getJSONObject(key).let { values ->
                 values.keys().asSequence().associateWith { Route.valueOf(values.getString(it)) }
             }
             return Profile(
                 rules("routes"), rules("custom"),
-                if (obj.has("server")) parseServer(obj.getString("server")) else null,
+                if (version == 1) ServerLibrary(if (obj.has("server")) parseServer(obj.getString("server")) else null)
+                else ServerLibrary.decode(obj.getJSONObject("library")),
                 Preset.valueOf(obj.getString("preset")),
                 Resolver.valueOf(obj.getString("resolver")),
                 obj.getJSONArray("excluded").strings().toSet(),

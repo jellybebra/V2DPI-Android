@@ -1,6 +1,7 @@
 package app.v2dpi.mobile
 
 import android.content.ClipboardManager
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,27 +37,44 @@ private fun InputField(value: String, update: (String) -> Unit, title: String, h
 }
 
 @Composable
-fun ImportPage(profile: Profile, back: () -> Unit, save: (Server) -> Unit) {
+fun ImportPage(actions: ServerActions, editing: String?, shared: String?, full: Boolean, back: () -> Unit, saved: () -> Unit) {
     val p = paint
     val clip = LocalContext.current.getSystemService(ClipboardManager::class.java)
-    // Deliberately not saveable: an unfinished secret must not enter the activity state bundle.
-    var link by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf<String?>(null) }
-    val replacing = profile.server != null
+    val scope = rememberCoroutineScope()
+    // Never use rememberSaveable for a secret or populate it from an existing link.
+    var link by remember { mutableStateOf(shared.orEmpty()) }
+    var error by remember { mutableStateOf(if (shared == "") "Передайте одну ссылку VLESS или подписку" else null) }
+    var busy by remember { mutableStateOf(false) }
+    val replacing = editing != null
+    val subscription = !replacing && (link.startsWith("http://", true) || link.startsWith("https://", true))
     fun update(input: String) {
-        error = if (input.length > 4096) "Ссылка длиннее 4096 символов" else null
-        link = if (error == null) input.trim() else ""
+        if (busy) return
+        val value = input.trim()
+        error = if (value.length > 16384) "Слишком длинная ссылка" else null
+        link = if (error == null) value else ""
     }
     Column(Modifier.fillMaxSize()) {
-        Header(if (replacing) "Заменить сервер" else "Новый сервер", back)
+        Header(if (replacing) "Заменить сервер" else "Добавление", back)
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(22.dp)) {
-            TintIcon(Glyph.Server, p.primary)
+            TintIcon(if (subscription) Glyph.Globe else Glyph.Server)
             Spacer(Modifier.height(18.dp))
-            Line("VLESS", 26, FontWeight.Bold)
-            Line("TCP с TLS или REALITY", 15, FontWeight.Medium, p.faint)
-            Spacer(Modifier.height(23.dp))
-            InputField(link, ::update, "Ссылка на сервер", "vless://…", error, secret = true)
-            TextButton(onClick = {
+            Line(if (replacing) "VLESS" else "Сервер или подписка", 24, FontWeight.Bold, lines = 2)
+            Spacer(Modifier.height(6.dp))
+            val detail = remember(link, subscription) {
+                when {
+                    subscription -> runCatching { Subscription.parse(link).host }.getOrDefault("Подписка")
+                    link.startsWith("vless://", true) -> runCatching {
+                        val node = parseServer(link)
+                        "${node.name} · ${node.transportName} · ${node.security}"
+                    }.getOrDefault("VLESS")
+                    replacing -> "TCP, gRPC или XHTTP с TLS или REALITY"
+                    else -> "VLESS, HTTP или HTTPS"
+                }
+            }
+            Line(detail, 15, FontWeight.Medium, p.faint, lines = 3)
+            Spacer(Modifier.height(22.dp))
+            InputField(link, ::update, "Ссылка", if (replacing) "vless://…" else "vless://… или https://…", error, secret = true)
+            TextButton(enabled = !busy, onClick = {
                 val text = clip.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
                 if (text.isNullOrBlank()) error = "В буфере обмена нет ссылки" else update(text)
             }) {
@@ -64,17 +82,26 @@ fun ImportPage(profile: Profile, back: () -> Unit, save: (Server) -> Unit) {
                 Spacer(Modifier.width(8.dp))
                 Line("Вставить из буфера", 14, FontWeight.Bold, p.primary)
             }
-            Line(if (replacing) "После сохранения маршруты VLESS будут использовать новый сервер."
-                else "После сохранения трафик по правилам VLESS пойдёт через этот сервер.", 14,
-                FontWeight.Medium, p.faint, Modifier.padding(vertical = 8.dp), 4)
-            Spacer(Modifier.height(22.dp))
-            MainButton(if (replacing) "Заменить" else "Добавить сервер", enabled = link.isNotBlank()) {
-                try {
-                    val server = parseServer(link)
-                    link = ""
-                    save(server)
-                } catch (e: LinkError) {
-                    error = e.message
+            if (subscription && link.startsWith("http://", true))
+                Line("HTTP передаёт ссылку и ключи без шифрования.", 14, FontWeight.Medium,
+                    p.warning, Modifier.padding(vertical = 8.dp), 3)
+            Spacer(Modifier.height(16.dp))
+            MainButton(when {
+                busy -> if (subscription) "Загрузка…" else "Сохранение…"
+                replacing -> "Заменить"
+                subscription -> "Добавить подписку"
+                else -> "Добавить"
+            }, enabled = link.isNotBlank() && !busy) {
+                busy = true
+                error = null
+                scope.launch {
+                    try {
+                        actions.importLink(link, editing, full)
+                        link = ""
+                        saved()
+                    } catch (e: LinkError) {
+                        error = e.message
+                    } finally { busy = false }
                 }
             }
         }

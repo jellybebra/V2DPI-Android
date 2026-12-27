@@ -186,6 +186,8 @@ fun Settings(profile: Profile, back: () -> Unit, panel: (Panel) -> Unit, page: (
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 20.dp)) {
             Section("Сеть")
             Block {
+                OptionRow(Glyph.Server, "Серверы и подписки") { page(Screen.SERVERS) }
+                DividerLine(69)
                 OptionRow(Glyph.Globe, "DNS", profile.resolver.label) { panel(Panel.DNS) }
                 DividerLine(69)
                 val count = profile.excluded.size

@@ -20,6 +20,7 @@ type serverSignal struct {
 	mu     sync.Mutex
 	failed bool
 	out    io.Writer
+	pool   *priorityRoute
 }
 
 func (s *serverSignal) start(w io.Writer) {
@@ -57,8 +58,12 @@ type observedVLESS struct {
 }
 
 func (s *serverSignal) create(ctx context.Context, r adapter.Router, l log.ContextLogger, tag string, settings serverOptions) (adapter.Outbound, error) {
+	if tag != "vless" {
+		// A failed probe on an unused member must not flag the active route.
+		s = &serverSignal{}
+	}
 	o := settings.VLESSOutboundOptions
-	if settings.ECH != "" || settings.SpiderX != "" || o.Flow == "xtls-rprx-vision-udp443" ||
+	if settings.Transport.Type != "" || settings.VerifyKey != "" || settings.ECH != "" || settings.SpiderX != "" || o.Flow == "xtls-rprx-vision-udp443" ||
 		(o.TLS != nil && o.TLS.Reality != nil && o.TLS.Reality.Enabled) {
 		return newDesktopVLESS(ctx, tag, settings, s)
 	}

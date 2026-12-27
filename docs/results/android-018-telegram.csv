@@ -1,0 +1,13 @@
+build,vless_status,dc,role,result,rx_bytes,elapsed_ms,packs,ping_rtt_ms
+trial,primary-down,2,media,ok,997545,5780,4,
+trial,primary-down,4,media,ok,997545,5932,4,
+trial,primary-down,2,chat,ok,2467,10897,0,83 83 83 83 83 85 86 95 92 85
+trial,primary-down,4,chat,ok,2467,10897,0,84 86 85 83 83 83 88 94 91 86
+trial,both-down,4,media,ok,223445,2592,1,186
+trial,both-down,2,chat,ok,223445,2847,1,167
+trial,both-down,2,media,ok,223445,3358,1,177
+trial,both-down,4,chat,ok,223445,3365,1,199
+signed,both-up,4,media,ok,997545,5940,4,
+signed,both-up,2,media,ok,997545,7451,4,
+signed,both-up,2,chat,ok,2467,11064,0,85 93 85 85 87 87 89 87 88 89
+signed,both-up,4,chat,ok,2467,11319,0,325 90 82 84 91 86 345 90 86 89
