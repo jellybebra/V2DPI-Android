@@ -1,0 +1,13 @@
+video_id,scenario,release_logic_emulator,release_logic_first_frame_ms,release_logic_max_frame_interval_ms,release_logic_frames,release_logic_gap_ms,partial_record_guard_emulator,partial_record_guard_first_frame_ms,partial_record_guard_max_frame_interval_ms,partial_record_guard_frames,partial_record_guard_gap_ms
+uJA1qZirWVc,single_interrupted_response,1,10092,62,413,8003,2,6072,3598,237,4219
+qfGCZ1aXAJs,single_interrupted_response,1,10234,2034,287,8020,2,6232,60,333,4214
+Jp8JNHPP7MA,single_interrupted_response,1,14292,57,392,8020,2,6218,99,391,4201
+EW2hjUFRWZ0,single_interrupted_response,2,10657,66,389,8002,1,10346,83,392,4211
+IB4J0K-Z7aA,single_interrupted_response,2,9941,2300,329,8014,1,11384,1914,347,4209
+Q74zmz5A3yM,single_interrupted_response,2,10912,63,335,8019,1,6193,4399,220,4204
+WqrwAFs-fq0,normal,2,452,368,377,0,1,1750,83,375,0
+wkmDtvO222A,normal,2,502,383,442,0,1,1410,94,454,0
+Twn_4AW0M6U,normal,2,928,82,366,0,1,1179,57,370,0
+Vn--WpmhFS4,normal,1,1244,84,454,0,2,475,433,448,0
+AdTvkFsqcDc,normal,1,1362,50,458,0,2,412,416,446,0
+RAexoVJOqDQ,normal,1,1293,52,381,0,2,508,366,373,0

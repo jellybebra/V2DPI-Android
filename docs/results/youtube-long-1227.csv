@@ -1,0 +1,5 @@
+case,samples,elapsed_ms,first_playing_sample_ms,samples_7_to_9,playing_1080p_7_to_9,max_frame_age_7_to_9_ms,buffering_samples_after_start,first_rebuffer_ms,last_rebuffer_ms,rebuffer_position_ms,max_frame_interval_ms
+control_A,1615,683550,1850,285,285,29,0,,,,384
+control_B,1608,670760,1430,289,289,60,0,,,,408
+three_interruptions,1515,638090,2560,286,286,107,89,551240,589350,547203,38883
+slow_start,927,720550,131760,,,,0,,,,
