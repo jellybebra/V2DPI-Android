@@ -34,7 +34,7 @@ internal fun providerFixture(): Profile {
 }
 
 class ProviderTest {
-    private val catalog = Catalog(File("src/main/assets/domains.json").readText())
+    private val catalog = Catalog.bundled
 
     @Test fun importIsDeclarativeAndRedacted() {
         val account = ProtonAccount.parse("\uFEFF" + sample.replace("\n", "\r\n"))

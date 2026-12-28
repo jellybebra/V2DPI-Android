@@ -137,7 +137,9 @@ internal fun UpdatePage(model: AppModel, update: UpdateStatus, connected: Boolea
                 DividerLine()
                 OptionRow(Glyph.Globe, "Что нового", "GitHub", onClick = ::releases)
             }
-            Section("Автообновление")
+            Spacer(Modifier.height(14.dp))
+            CatalogUpdate(model, connected)
+            Section("Автообновление приложения")
             Block {
                 UpdateSwitch("Проверять раз в сутки", update.automatic) {
                     updater.automatic(it)
@@ -161,6 +163,53 @@ internal fun UpdatePage(model: AppModel, update: UpdateStatus, connected: Boolea
         text = { Text("Во время установки VPN отключится. После обновления подключите его снова.") },
         confirmButton = { TextButton(onClick = { warning = false; requestInstall() }) { Text("Установить") } },
         dismissButton = { TextButton(onClick = { warning = false }) { Text("Позже") } },
+    )
+}
+
+@Composable
+private fun CatalogUpdate(model: AppModel, connected: Boolean) {
+    val status = model.catalogStatus
+    val next = status.available
+    val revision = model.catalog.revision
+    var confirm by remember(next) { mutableStateOf(false) }
+    val text = when {
+        status.busy && next != null -> "Применение правил…"
+        status.busy -> "Проверка правил…"
+        next != null -> "Ревизия $revision → $next"
+        status.message != null && !status.error -> "Ревизия $revision · ${status.message}"
+        else -> "Ревизия $revision"
+    }
+    Block {
+        Row(Modifier.fillMaxWidth().padding(start = 19.dp, end = 10.dp, top = 14.dp, bottom = 14.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }) {
+                Line("Встроенный профиль", 16, FontWeight.Bold, lines = 2)
+                Line(text, 13, FontWeight.Medium, paint.faint, lines = 2)
+            }
+            if (status.busy) {
+                CircularProgressIndicator(Modifier.padding(13.dp).size(22.dp), strokeWidth = 2.dp, color = paint.primary)
+            } else {
+                TextButton(onClick = {
+                    if (next == null) model.checkCatalog()
+                    else if (connected) confirm = true
+                    else model.applyCatalog(next)
+                }) {
+                    Line(if (next == null) "Проверить" else "Применить", 14, FontWeight.Bold, paint.primary)
+                }
+            }
+        }
+        if (status.error && status.message != null) {
+            Line(status.message, 13, FontWeight.Medium, paint.warning,
+                Modifier.padding(start = 19.dp, end = 19.dp, bottom = 15.dp)
+                    .semantics { liveRegion = LiveRegionMode.Polite }, 5)
+        }
+    }
+    if (confirm && next != null) AlertDialog(
+        onDismissRequest = { confirm = false },
+        title = { Text("Обновить правила?") },
+        text = { Text("Если маршруты изменятся, VPN переподключится. Ваши правила и серверы сохранятся.") },
+        confirmButton = { TextButton(onClick = { confirm = false; model.applyCatalog(next) }) { Text("Обновить") } },
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text("Позже") } },
     )
 }
 

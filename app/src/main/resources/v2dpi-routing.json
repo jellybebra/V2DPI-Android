@@ -1,0 +1,325 @@
+{
+  "revision": 34,
+  "shared": {
+    "android": [
+      {
+        "also": [
+          "youtubeKids",
+          "youtubeEmbed"
+        ],
+        "id": "youtube",
+        "route": "dpi",
+        "title": "YouTube"
+      },
+      {
+        "id": "discord",
+        "route": "dpi",
+        "title": "Discord"
+      },
+      {
+        "id": "twitter",
+        "route": "dpi",
+        "title": "X / Twitter"
+      },
+      {
+        "id": "instagram",
+        "route": "dpi",
+        "title": "Instagram"
+      },
+      {
+        "id": "facebook",
+        "route": "dpi",
+        "title": "Facebook"
+      },
+      {
+        "id": "telegram",
+        "route": "dpi",
+        "title": "Telegram"
+      },
+      {
+        "id": "openai",
+        "route": "vless",
+        "title": "ChatGPT"
+      },
+      {
+        "id": "claude",
+        "route": "vless",
+        "title": "Claude"
+      },
+      {
+        "exact": true,
+        "id": "gemini",
+        "route": "vless",
+        "title": "Gemini и AI Studio"
+      },
+      {
+        "id": "grok",
+        "route": "vless",
+        "title": "Grok"
+      },
+      {
+        "id": "notion",
+        "route": "vless",
+        "title": "Notion"
+      },
+      {
+        "direct": [
+          "static.licdn.com"
+        ],
+        "id": "linkedin",
+        "route": "dpi",
+        "title": "LinkedIn"
+      },
+      {
+        "direct": [
+          "m.soundcloud.com"
+        ],
+        "id": "soundcloud",
+        "route": "dpi",
+        "title": "SoundCloud"
+      },
+      {
+        "extra": [
+          "static.rutracker.cc"
+        ],
+        "id": "rutracker",
+        "route": "dpi",
+        "title": "RuTracker"
+      },
+      {
+        "id": "medium",
+        "route": "vless",
+        "title": "Medium"
+      },
+      {
+        "id": "patreon",
+        "route": "vless",
+        "title": "Patreon"
+      },
+      {
+        "id": "twitch",
+        "route": "direct",
+        "title": "Twitch"
+      },
+      {
+        "id": "steam",
+        "route": "dpi",
+        "title": "Steam"
+      },
+      {
+        "id": "pinterest",
+        "route": "direct",
+        "title": "Pinterest"
+      },
+      {
+        "extra": [
+          "vercel.com"
+        ],
+        "id": "vercel",
+        "route": "dpi",
+        "title": "Vercel"
+      }
+    ],
+    "domains": {
+      "claude": [
+        "claude.ai",
+        "anthropic.com"
+      ],
+      "discord": [
+        "dis.gd",
+        "discord.com",
+        "discord.gg",
+        "discordapp.com",
+        "discordapp.net",
+        "discord.media",
+        "discordcdn.com",
+        "discordstatus.com",
+        "discord.gift",
+        "discord.new"
+      ],
+      "facebook": [
+        "facebook.com",
+        "fbcdn.net",
+        "fbsbx.com",
+        "ig.me"
+      ],
+      "gemini": [
+        "daily-cloudcode-pa.googleapis.com",
+        "cloudcode-pa.googleapis.com",
+        "aicode.googleapis.com",
+        "generativelanguage.googleapis.com",
+        "gemini.google.com",
+        "geminiweb-pa.clients.google.com",
+        "geminiweb-pa.clients6.google.com",
+        "gemini.gstatic.com",
+        "ai.studio",
+        "aistudio.google.com",
+        "waa-pa.clients6.google.com",
+        "alkalimakersuite-pa.clients6.google.com",
+        "webchannel-alkalimakersuite-pa.clients6.google.com",
+        "alkalimakersuiteapplets.pa.clients6.google.com"
+      ],
+      "grok": [
+        "grok.com",
+        "grokusercontent.com",
+        "x.ai"
+      ],
+      "instagram": [
+        "instagram.com",
+        "cdninstagram.com"
+      ],
+      "linkedin": [
+        "linkedin.com",
+        "licdn.com"
+      ],
+      "medium": [
+        "medium.com",
+        "mediumcdn.com"
+      ],
+      "notion": [
+        "notion.so",
+        "notion.site",
+        "notion.com",
+        "notionusercontent.com",
+        "notion-static.com"
+      ],
+      "openai": [
+        "openai.com",
+        "chatgpt.com",
+        "chatgpt.site",
+        "oaistatic.com",
+        "oaiusercontent.com",
+        "cdn.openaimerge.com"
+      ],
+      "patreon": [
+        "patreon.com",
+        "patreonusercontent.com"
+      ],
+      "pinterest": [
+        "pinterest.com",
+        "pinimg.com",
+        "pin.it"
+      ],
+      "protonCrl": [
+        "yr2.c.lencr.org"
+      ],
+      "protonVpn": [
+        "protonvpn.com"
+      ],
+      "rutracker": [
+        "rutracker.net",
+        "rutracker.org"
+      ],
+      "soundcloud": [
+        "soundcloud.com",
+        "sndcdn.com",
+        "soundcloud.cloud"
+      ],
+      "steam": [
+        "steampowered.com",
+        "steamcommunity.com",
+        "steamstatic.com",
+        "steamcontent.com",
+        "steamserver.net",
+        "steamusercontent.com",
+        "steamcdn-a.akamaihd.net"
+      ],
+      "telegram": [
+        "telegram.org",
+        "t.me",
+        "telegram.me",
+        "telegram.dog",
+        "tdesktop.com",
+        "telegra.ph",
+        "telesco.pe",
+        "telegram-cdn.org",
+        "telegramdownload.com"
+      ],
+      "twitch": [
+        "twitch.tv",
+        "ttvnw.net",
+        "jtvnw.net"
+      ],
+      "twitter": [
+        "x.com",
+        "twitter.com",
+        "t.co",
+        "twimg.com",
+        "pscp.tv",
+        "periscope.tv"
+      ],
+      "vercel": [
+        "vercel.app",
+        "vercel.sh"
+      ],
+      "youtube": [
+        "youtube.com",
+        "youtu.be",
+        "youtube-nocookie.com",
+        "ggpht.com",
+        "googlevideo.com",
+        "ytimg.com",
+        "youtubei.googleapis.com",
+        "youtube.googleapis.com",
+        "yt3.googleusercontent.com"
+      ],
+      "youtubeEmbed": [
+        "youtubeembeddedplayer.googleapis.com"
+      ],
+      "youtubeKids": [
+        "youtubekids.com"
+      ]
+    },
+    "metaDirect": [
+      "static.cdninstagram.com"
+    ],
+    "schema": 1,
+    "telegramNetworks": [
+      "91.108.56.0/22",
+      "91.108.4.0/22",
+      "91.108.8.0/22",
+      "91.108.16.0/22",
+      "91.108.12.0/22",
+      "149.154.160.0/20",
+      "91.105.192.0/23",
+      "91.108.20.0/22",
+      "185.76.151.0/24",
+      "95.161.76.100/32"
+    ],
+    "youtube": {
+      "blocked": [
+        "rr4---sn-5goeen7y.googlevideo.com",
+        "rr5---sn-u14g55-5m.googlevideo.com",
+        "rr5---sn-aj5go5-5i.googlevideo.com",
+        "rr4---sn-aj5goc-5x.googlevideo.com",
+        "rr2---sn-aj5go5-5p.googlevideo.com",
+        "rr2---sn-aj5go5-53.googlevideo.com",
+        "rr5---sn-aj5goc-5j.googlevideo.com",
+        "rr3---sn-aj5goc-5j.googlevideo.com",
+        "rr1---sn-aj5go5-5i.googlevideo.com",
+        "rr3---sn-aj5go5-5i.googlevideo.com",
+        "rr1---sn-5go7yner.googlevideo.com",
+        "rr3---sn-aj5goc-5x.googlevideo.com",
+        "rr5---sn-aj5goc-5x.googlevideo.com",
+        "rr2---sn-5goeen7y.googlevideo.com",
+        "rr2---sn-aj5goc-5j.googlevideo.com",
+        "rr5---sn-aj5go5-53.googlevideo.com",
+        "rr2---sn-aj5goc-5x.googlevideo.com",
+        "rr3---sn-aj5go5-53.googlevideo.com",
+        "rr2---sn-5go7yner.googlevideo.com",
+        "r1---sn-aj5go5-5i.googlevideo.com"
+      ],
+      "groups": [
+        "gvnuxaxjvh-3gg6",
+        "gvnuxaxjvh-3ggz",
+        "hxb54vo-3gg6"
+      ],
+      "regionalTcp": [
+        "rr1---sn-hxb54vo-3gg6.googlevideo.com",
+        "rr2---sn-hxb54vo-3gg6.googlevideo.com",
+        "rr1---sn-gvnuxaxjvh-3gg6.googlevideo.com",
+        "rr2---sn-gvnuxaxjvh-3gg6.googlevideo.com"
+      ]
+    }
+  }
+}

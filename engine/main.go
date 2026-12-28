@@ -96,6 +96,9 @@ func run() error {
 	if len(os.Args) != 2 {
 		return os.ErrInvalid
 	}
+	if os.Args[1] == "verify-catalog" {
+		return verifyCatalog(os.Stdin, os.Stdout, catalogKey)
+	}
 	scanner := bufio.NewScanner(os.Stdin)
 	scanner.Buffer(make([]byte, 8192), 256*1024)
 	if !scanner.Scan() {

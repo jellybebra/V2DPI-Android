@@ -41,48 +41,6 @@ data class Service(
     val exact: Boolean = false,
 )
 
-class Catalog(json: String) {
-    companion object {
-        // V2DPI revision 32, Routes::default() and foreign_rules().
-        // Keep ordinary Google sign-in, Play, YouTube and Telegram separate.
-        val foreign = setOf("openai", "claude", "gemini", "grok", "notion", "patreon", "medium")
-    }
-    private val source = JSONObject(json)
-    private fun service(id: String, title: String, enabled: Boolean = false,
-                        directInDpi: List<String> = emptyList(), exact: Boolean = false): Service =
-        Service(id, title, source.getJSONArray(id).strings(),
-            when {
-                id in foreign -> Route.VLESS
-                enabled -> Route.DPI
-                else -> Route.DIRECT
-            },
-            source.optJSONArray(id + "Networks")?.strings().orEmpty(), directInDpi, exact)
-
-    val services = listOf(
-        service("youtube", "YouTube", true),
-        service("discord", "Discord", true),
-        service("twitter", "X / Twitter", true),
-        service("instagram", "Instagram", true),
-        service("facebook", "Facebook", true),
-        service("telegram", "Telegram", true),
-        service("openai", "ChatGPT"),
-        service("claude", "Claude"),
-        service("gemini", "Gemini и AI Studio", exact = true),
-        service("grok", "Grok"),
-        service("notion", "Notion"),
-        service("linkedin", "LinkedIn", true, directInDpi = listOf("static.licdn.com")),
-        service("soundcloud", "SoundCloud", true, directInDpi = listOf("m.soundcloud.com")),
-        service("rutracker", "RuTracker", true),
-        service("medium", "Medium"),
-        service("patreon", "Patreon"),
-        service("twitch", "Twitch"),
-        service("steam", "Steam", true),
-        service("pinterest", "Pinterest"),
-        service("vercel", "Vercel", true)
-    )
-    val byId = services.associateBy { it.id }
-}
-
 data class Profile(
     val routes: Map<String, Route> = emptyMap(),
     val custom: Map<String, Route> = emptyMap(),
@@ -96,6 +54,8 @@ data class Profile(
     val otherProton: List<ProtonAccount> = emptyList(),
     val finder: FinderOptions = FinderOptions(),
     val telegramFallback: Route = Route.DIRECT,
+    // Derived from the active signed rules, never persisted in the user profile.
+    val foreign: Set<String> = Catalog.bundled.foreign,
 ) {
     init {
         require(telegramFallback in setOf(Route.DIRECT, Route.WARP, Route.VLESS))
@@ -128,6 +88,7 @@ data class Profile(
         Preset.PROTON -> Route.PROTON
         else -> null
     }
+    fun withCatalog(catalog: Catalog) = if (foreign == catalog.foreign) this else copy(foreign = catalog.foreign)
     fun route(service: Service) = fullRoute ?: if (preset == Preset.CUSTOM)
         routes[service.id] ?: service.default else service.default
 
@@ -140,9 +101,9 @@ data class Profile(
 
     fun requested(mode: Route): Boolean {
         fullRoute?.let { return it == mode }
-        if (preset == Preset.BUILTIN) return mode == Route.VLESS
+        if (preset == Preset.BUILTIN) return mode == Route.VLESS && foreign.isNotEmpty()
         return mode in routes.values || mode in custom.values ||
-            (mode == Route.VLESS && Catalog.foreign.any { it !in routes })
+            (mode == Route.VLESS && foreign.any { it !in routes })
     }
     // This is a preference of the WebSocket transport, not a rule for the
     // entire service. Switching it must not activate unrelated custom rules.
@@ -157,7 +118,7 @@ data class Profile(
 
     fun foreignProton(): Profile {
         require(configured(Route.PROTON))
-        return copy(preset = Preset.CUSTOM, routes = routes + Catalog.foreign.associateWith { Route.PROTON })
+        return copy(preset = Preset.CUSTOM, routes = routes + foreign.associateWith { Route.PROTON })
     }
     fun hasRules() = custom.isNotEmpty() || routes.isNotEmpty() || telegramFallback != Route.DIRECT
     // A missing server must not turn a private route into an ordinary connection.

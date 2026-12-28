@@ -187,10 +187,11 @@ class TunnelService : VpnService() {
         private val bridge = File(cacheDir, "vpn-${System.nanoTime()}.sock")
         private var device: ParcelFileDescriptor? = null
 
-        fun start(id: Int) {
-            val profile = Vault.read(this@TunnelService)
+        suspend fun start(id: Int) {
+            val catalog = (application as MobileApplication).catalogs.active()
+            val profile = Vault.read(this@TunnelService).withCatalog(catalog)
             members = profile.library.labels()
-            val config = networkOptions(profile, loadCatalog(this@TunnelService))
+            val config = networkOptions(profile, catalog)
             val p = startEngine(bridge.path)
             process = p
             val watchdog = Handler(Looper.getMainLooper())

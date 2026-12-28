@@ -19,6 +19,7 @@ import javax.net.ssl.HttpsURLConnection
 
 class MobileApplication : Application() {
     internal val updates by lazy { AppUpdates(this) }
+    internal val catalogs by lazy { CatalogStore(this) }
 }
 
 class UpdateProvider : FileProvider()

@@ -258,6 +258,7 @@ private fun App(model: AppModel, profile: Profile, toggle: () -> Unit, connect: 
                             update.release?.version) { updates(Screen.MAIN) }
                         Tab.RULES -> Rules(model.catalog, profile,
                             choose = { panel = Panel.PRESET },
+                            checkRules = { updates(Screen.MAIN); model.checkCatalog() },
                             edit = { id, custom ->
                                 picked = id
                                 if (custom) screen = Screen.CUSTOM else panel = Panel.ROUTE

@@ -13,6 +13,8 @@ import java.security.MessageDigest
 import javax.net.ssl.HttpsURLConnection
 
 internal const val RELEASES = "https://github.com/jellybebra/V2DPI-Android/releases"
+internal const val CATALOG_URL = "https://github.com/jellybebra/V2DPI/releases/download/profiles-v3/catalog.json"
+internal const val CATALOG_LIMIT = 6_000_000
 private const val LATEST = "https://api.github.com/repos/jellybebra/V2DPI-Android/releases/latest"
 private const val MAX_APK = 96L * 1024 * 1024
 private const val COMPONENT = "(?:0|[1-9][0-9]{0,8})"
@@ -130,7 +132,7 @@ internal class GitHubRelease(private val connection: (URL) -> HttpsURLConnection
         throw InvalidRelease()
     }
 
-    private suspend fun metadata(url: String, limit: Int): String = read(url) { input, length ->
+    private suspend fun bytes(url: String, limit: Int): ByteArray = read(url) { input, length ->
         if (length > limit) throw InvalidRelease()
         val data = ByteArrayOutputStream()
         val bytes = ByteArray(8192)
@@ -141,8 +143,13 @@ internal class GitHubRelease(private val connection: (URL) -> HttpsURLConnection
             if (data.size() + n > limit) throw InvalidRelease()
             data.write(bytes, 0, n)
         }
-        data.toString("UTF-8")
+        if (data.size() == 0 || (length >= 0 && length != data.size().toLong())) throw InvalidRelease()
+        data.toByteArray()
     }
+
+    private suspend fun metadata(url: String, limit: Int) = bytes(url, limit).toString(Charsets.UTF_8)
+
+    suspend fun catalog(): ByteArray = bytes(CATALOG_URL, CATALOG_LIMIT)
 
     suspend fun latest(): AndroidRelease {
         val raw = try { metadata(LATEST, 512 * 1024) }

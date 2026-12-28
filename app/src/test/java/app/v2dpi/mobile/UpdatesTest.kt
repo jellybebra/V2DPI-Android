@@ -138,6 +138,28 @@ class UpdatesTest {
         }
     }
 
+    @Test fun catalogUsesOnlyThePinnedDesktopAssetAndTrustedHttpsRedirects() = runBlocking {
+        val calls = mutableListOf<String>()
+        val client = GitHubRelease { url ->
+            calls.add(url.toString())
+            if (calls.size == 1) Reply(url, 302, location = "https://release-assets.githubusercontent.com/asset")
+            else Reply(url, 200, "signed envelope")
+        }
+        assertArrayEquals("signed envelope".toByteArray(), client.catalog())
+        assertEquals(listOf("https://github.com/jellybebra/V2DPI/releases/download/profiles-v3/catalog.json",
+            "https://release-assets.githubusercontent.com/asset"), calls)
+        for (unsafe in listOf("https://github.com.example.org/catalog", "http://github.com/catalog",
+            "https://user@github.com/catalog")) {
+            assertThrows(InvalidRelease::class.java) {
+                runBlocking { GitHubRelease { Reply(it, 302, location = unsafe) }.catalog() }
+            }
+        }
+        assertThrows(InvalidRelease::class.java) {
+            runBlocking { GitHubRelease { Reply(it, 200, "a".repeat(CATALOG_LIMIT + 1)) }.catalog() }
+        }
+        Unit
+    }
+
     private class Reply(url: URL, val status: Int, val body: String = "", val location: String? = null) :
         HttpsURLConnection(url) {
         override fun connect() {}

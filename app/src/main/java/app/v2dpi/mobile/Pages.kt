@@ -104,7 +104,7 @@ private fun RuleRow(key: String, title: String, route: Route, profile: Profile, 
 }
 
 @Composable
-fun Rules(catalog: Catalog, profile: Profile, choose: () -> Unit, edit: (String, Boolean) -> Unit) {
+fun Rules(catalog: Catalog, profile: Profile, choose: () -> Unit, checkRules: () -> Unit, edit: (String, Boolean) -> Unit) {
     val p = paint
     var search by rememberSaveable { mutableStateOf("") }
     val term = search.lowercase().trim()
@@ -113,7 +113,11 @@ fun Rules(catalog: Catalog, profile: Profile, choose: () -> Unit, edit: (String,
     }
     val own = profile.custom.filterKeys { term in it }.takeIf { profile.preset == Preset.CUSTOM }.orEmpty()
     Column {
-        Header("Маршруты") { TapIcon(Glyph.Plus, "Добавить домен", { edit("", true) }, solid = true) }
+        Header("Маршруты") {
+            TapIcon(Glyph.Refresh, "Проверить обновления правил", checkRules)
+            Spacer(Modifier.width(10.dp))
+            TapIcon(Glyph.Plus, "Добавить домен", { edit("", true) }, solid = true)
+        }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 14.dp)) {
             item {
                 FilterBox(search, "Найти сервис или домен") { search = it }

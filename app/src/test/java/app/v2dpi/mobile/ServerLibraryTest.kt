@@ -3,7 +3,6 @@ package app.v2dpi.mobile
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
-import java.io.File
 import java.util.Base64
 
 class ServerLibraryTest {
@@ -14,7 +13,7 @@ class ServerLibraryTest {
     private fun node(n: Int) = parseServer(link(n))
     private fun group(vararg n: Int, url: Subscription = source) =
         readSubscription(url, n.joinToString("\n") { link(it) }.toByteArray(), 45)
-    private val catalog = Catalog(File("src/main/assets/domains.json").readText())
+    private val catalog = Catalog.bundled
 
     @Test fun previousVersionAndEncryptedSnapshotContent() {
         val old = JSONObject(Profile(preset = Preset.CUSTOM, excluded = setOf("app.test"),

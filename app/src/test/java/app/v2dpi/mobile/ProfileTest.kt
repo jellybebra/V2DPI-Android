@@ -7,7 +7,7 @@ import java.io.File
 import java.util.Base64
 
 class ProfileTest {
-    private val catalog = Catalog(File("src/main/assets/domains.json").readText())
+    private val catalog = Catalog.bundled
     private val id = "13ee6fb2-17b6-49fe-89a8-07a5f088002f"
     private val base = "vless://$id@vpn.example.org:443?security="
     private val key = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32) { (it + 1).toByte() })
@@ -432,18 +432,29 @@ class ProfileTest {
             val list = JSONObject(networkOptions(profile, catalog)).getJSONObject(section).getJSONArray("rules")
             return (0 until list.length()).map(list::getJSONObject)
         }
-        val example = "rr1---sn-aj5goc-5x.googlevideo.com"
+        val example = "rr5---sn-u14g55-5m.googlevideo.com"
         val manual = Profile(preset = Preset.CUSTOM, library = ServerLibrary(parseServer(reality)))
         for (section in listOf("route", "dns")) {
-            val rule = rules(Profile(), section).single { it.has("domain_regex") }
-            val names = rule.getJSONArray("domain_regex")
-            fun excluded(host: String) = (0 until names.length()).any { Regex(names.getString(it)).matches(host) }
-            for (host in listOf(example, "redirector.googlevideo.com", "r2---sn-5goeen7y.googlevideo.com", "rr8---sn-aj5go5-53.googlevideo.com")) {
-                assertTrue(host, excluded(host))
+            val plan = rules(Profile(), section)
+            val rule = plan.single { it.has("domain_regex") }
+            fun excluded(host: String): Boolean {
+                val match = plan.firstOrNull { candidate ->
+                    if (section == "route" && candidate.optString("network") == "udp") false
+                    else candidate.optJSONArray("domain")?.let { names ->
+                        (0 until names.length()).any { names.getString(it) == host }
+                    } == true || candidate.optJSONArray("domain_regex")?.let { names ->
+                        (0 until names.length()).any { Regex(names.getString(it)).matches(host) }
+                    } == true
+                }
+                return match?.optString("action") == "reject" || match?.optString("rcode") == "NXDOMAIN"
             }
-            for (host in listOf("googlevideo.com", "rr8---sn-8ph2xajvh-3ggl.googlevideo.com",
-                "x.redirector.googlevideo.com", "redirector.googlevideo.com.example.org",
-                "r4---sn-ug5onuxaxjvh-n8v6.googlevideo.com", "rr1---sn-aj5go5-xy.googlevideo.com",
+            for (host in catalog.youtube.blocked + catalog.youtube.probes + listOf(example,
+                "r1---sn-aj5go5-5i.googlevideo.com", "rr3---sn-gvnuxaxjvh-3gg6.googlevideo.com",
+                "rr3---sn-hxb54vo-3gg6.googlevideo.com")) assertTrue(host, excluded(host))
+            for (host in catalog.youtube.regionalTcp + listOf("googlevideo.com", "redirector.googlevideo.com",
+                "rr8---sn-8ph2xajvh-3ggl.googlevideo.com", "rr1---sn-8ph2xajvh-3ggs.googlevideo.com",
+                "rr4---sn-8ph2xajvh-8vbl.googlevideo.com", "rr4---sn-gvnuxaxjvh-3ggl.googlevideo.com",
+                "r4---sn-ug5onuxaxjvh-n8v6.googlevideo.com", "rr8---sn-aj5go5-53.googlevideo.com",
                 "rr1---sn-aj5goc-5x.googlevideoXcom", "www.youtube.com", "a.$example", "$example.example.org")) {
                 assertFalse(host, excluded(host))
             }
@@ -521,7 +532,7 @@ class ProfileTest {
             assertEquals(networkOptions(Profile(), catalog), networkOptions(missing, catalog))
         }
         val isolated = baseline.copy(preset = Preset.CUSTOM, custom = emptyMap(),
-            routes = Catalog.foreign.associateWith { Route.DIRECT })
+            routes = catalog.foreign.associateWith { Route.DIRECT })
         assertFalse(isolated.usesServer())
         val reserve = isolated.copy(telegramFallback = Route.VLESS)
         assertTrue(reserve.usesServer())

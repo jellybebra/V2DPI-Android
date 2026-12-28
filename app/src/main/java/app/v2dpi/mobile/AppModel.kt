@@ -4,6 +4,9 @@ import android.app.Application
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.*
@@ -25,7 +28,12 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { updates.fetch() }
     }
 
-    val catalog = loadCatalog(app)
+    private val catalogs = (app as MobileApplication).catalogs
+    var catalog by mutableStateOf(Catalog.bundled)
+        private set
+    internal var catalogStatus by mutableStateOf(CatalogStatus())
+        private set
+    private var pendingCatalog: PendingCatalog? = null
     val profile = MutableStateFlow<Profile?>(null)
     val loadError = MutableStateFlow(false)
     val saving = MutableStateFlow(false)
@@ -52,12 +60,72 @@ class AppModel(private val app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             loadError.value = false
             try {
+                catalog = catalogs.active()
+                if (catalogs.offlineError) catalogStatus = CatalogStatus(
+                    message = "Не удалось открыть сохранённые правила. Используются правила из приложения.", error = true)
                 profile.value = withContext(Dispatchers.IO) {
                     if (reset) Vault.reset(app)
-                    Vault.read(app)
+                    Vault.read(app).withCatalog(catalog)
                 }
             } catch (_: Exception) {
                 loadError.value = true
+            }
+        }
+    }
+
+    fun checkCatalog() {
+        if (catalogStatus.busy || profile.value == null) return
+        pendingCatalog = null
+        catalogStatus = CatalogStatus(busy = true)
+        viewModelScope.launch {
+            catalogStatus = try {
+                val pending = catalogs.check()
+                pendingCatalog = pending
+                if (pending == null) CatalogStatus(message = "Правила актуальны")
+                else CatalogStatus(available = pending.catalog.revision)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: UnsupportedCatalog) {
+                CatalogStatus(message = "Для этих правил нужна новая версия V2DPI.", error = true)
+            } catch (_: InvalidCatalog) {
+                CatalogStatus(message = "Проверка подписи или правил не пройдена.", error = true)
+            } catch (_: Exception) {
+                CatalogStatus(message = "Не удалось получить правила с GitHub.", error = true)
+            }
+        }
+    }
+
+    fun applyCatalog(revision: Long) {
+        val update = pendingCatalog ?: return
+        if (catalogStatus.busy || update.catalog.revision != revision) return
+        catalogStatus = CatalogStatus(busy = true, available = revision)
+        viewModelScope.launch {
+            lock.withLock {
+                saving.value = true
+                try {
+                    val before = requireNotNull(profile.value)
+                    withContext(NonCancellable) {
+                        val changed = catalogs.install(update, before)
+                        catalog = update.catalog
+                        profile.value = before.withCatalog(catalog)
+                        pendingCatalog = null
+                        catalogStatus = CatalogStatus(message = "Правила обновлены")
+                        if (changed) {
+                            stopCheck()
+                            checks.update { it.copy(on = emptyMap()) }
+                            if (Tunnel.state.value.phase in listOf(Phase.Up, Phase.Starting)) {
+                                runCatching { Tunnel.start(app, restart = true) }.onFailure {
+                                    catalogStatus = CatalogStatus(message = "Правила обновлены. Переподключите VPN.", error = true)
+                                }
+                            }
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    pendingCatalog = null
+                    catalogStatus = CatalogStatus(message = "Не удалось применить правила. Оставлена прежняя версия.", error = true)
+                } finally { saving.value = false }
             }
         }
     }

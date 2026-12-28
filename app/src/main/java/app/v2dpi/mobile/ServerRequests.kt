@@ -32,7 +32,7 @@ internal fun Context.startEngine(mode: String): Process {
 }
 
 // A cancelled screen or an unresponsive provider must not leave an engine behind.
-private suspend fun <T> Context.oneShot(mode: String, timeout: Long, operation: suspend (Process) -> T): T =
+internal suspend fun <T> Context.oneShot(mode: String, timeout: Long, operation: suspend (Process) -> T): T =
     withContext(Dispatchers.IO) {
         val p = startEngine(mode)
         val watchdog = launch(start = CoroutineStart.UNDISPATCHED) {

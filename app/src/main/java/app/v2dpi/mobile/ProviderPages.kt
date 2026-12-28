@@ -184,7 +184,7 @@ fun ProtonPage(model: AppModel, profile: Profile, back: () -> Unit, choose: () -
     val ready = profile.configured(Route.WARP)
     val measured = results[account]
     var confirmRoutes by remember { mutableStateOf(false) }
-    val foreign = profile.preset == Preset.CUSTOM && Catalog.foreign.all { profile.routes[it] == Route.PROTON }
+    val foreign = profile.preset == Preset.CUSTOM && profile.foreign.all { profile.routes[it] == Route.PROTON }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
         it?.let(actions::importFile)
     }

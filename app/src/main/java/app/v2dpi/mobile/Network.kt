@@ -1,12 +1,7 @@
 package app.v2dpi.mobile
 
-import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
-
-fun loadCatalog(context: Context) = context.assets.open("domains.json").bufferedReader().use {
-    Catalog(it.readText())
-}
 
 private fun obj(vararg pairs: Pair<String, Any>): JSONObject = JSONObject().also {
     for ((key, value) in pairs) it.put(key, if (value is Collection<*>) JSONArray(value) else value)
@@ -16,13 +11,8 @@ const val TUN_ADDRESS = "172.30.0.1"
 const val TUN_DNS = "172.30.0.2"
 const val TUN_MTU = 1400
 
-// Skip only the measured edge groups and a slow preflight. The player
-// chooses and authenticates its own fallback. Never pin a CDN address.
-private const val UNRESPONSIVE_EDGES =
-    """^rr?[0-9]{1,2}---sn-(aj5go5-(5i|53|5p)|aj5goc-(5j|5x)|5go7yner|5goeen7y)\.googlevideo\.com$"""
-private const val VIDEO_REDIRECTOR = """^redirector\.googlevideo\.com$"""
-
-fun networkOptions(profile: Profile, catalog: Catalog): String {
+fun networkOptions(settings: Profile, catalog: Catalog): String {
+    val profile = settings.withCatalog(catalog)
     val full = profile.fullRoute
     if (full != null) require(profile.configured(full))
     val upstream = profile.resolver
@@ -91,6 +81,8 @@ fun networkOptions(profile: Profile, catalog: Catalog): String {
     // a fixed public EDNS prefix, never the device's IP or the local network.
     fun tuneSites(services: List<Service>) {
         val active = services.map { it.id }.toSet()
+        if ("instagram" in active && catalog.metaDirect.isNotEmpty())
+            dnsRules.put(obj("domain" to catalog.metaDirect, "action" to "route", "server" to "doh"))
         if ("discord" in active) {
             servers.put(dns("discord-doh").put("type", "ordered-https"))
             dnsRules.put(obj("domain" to listOf("discord.com", "cdn.prod.website-files.com"), "query_type" to "A",
@@ -164,11 +156,21 @@ fun networkOptions(profile: Profile, catalog: Catalog): String {
                 if (exceptions.isNotEmpty())
                     rules.put(obj("domain" to exceptions, "action" to "route", "outbound" to "direct"))
                 if (services.any { it.id == "youtube" }) {
-                    val skipped = listOf(UNRESPONSIVE_EDGES, VIDEO_REDIRECTOR)
-                    dnsRules.put(obj("domain_regex" to skipped,
-                        "action" to "predefined", "rcode" to "NXDOMAIN"))
-                    rules.put(obj("domain_regex" to skipped,
-                        "port" to 443, "action" to "reject", "no_drop" to true))
+                    // The player's exact DNS/TCP exceptions take priority over a regional
+                    // group. Preserve local custom rules and all non-DPI routes above.
+                    val caches = catalog.youtube
+                    if (caches.regionalTcp.isNotEmpty()) {
+                        dnsRules.put(obj("domain" to caches.regionalTcp, "action" to "route", "server" to "doh"))
+                        addSites(Route.DPI, caches.regionalTcp, exact = true)
+                    }
+                    val skipped = caches.blocked + caches.probes
+                    fun exclude(key: String, names: List<String>) {
+                        if (names.isEmpty()) return
+                        dnsRules.put(obj(key to names, "action" to "predefined", "rcode" to "NXDOMAIN"))
+                        rules.put(obj(key to names, "port" to 443, "action" to "reject", "no_drop" to true))
+                    }
+                    exclude("domain", skipped)
+                    exclude("domain_regex", caches.patterns)
                 }
             }
             // Only the storefront needs different TCP pacing. Game downloads,
