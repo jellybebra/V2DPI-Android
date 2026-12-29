@@ -68,7 +68,7 @@ type startupWatch struct {
 	// Fast path for reads when the stream is flowing without a deadline.
 	observe      atomic.Bool
 	closed       bool
-	primary      bool
+	mode         pattern
 	received     int
 	timer        *time.Timer
 	deadline     time.Time
@@ -76,14 +76,14 @@ type startupWatch struct {
 }
 
 // Arm before the first write, so even a fast handshake cancels the timer.
-func (c *recordConn) startWatch(primary bool) {
+func (c *recordConn) startWatch(mode pattern) {
 	w := &c.watch
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.closed {
 		return
 	}
-	w.primary = primary
+	w.mode = mode
 	w.active.Store(true)
 	w.observe.Store(true)
 	w.deadline = time.Now().Add(helloWait)
@@ -109,10 +109,14 @@ func (c *recordConn) demand(n int) {
 			return
 		}
 		delay = remoteReuseWait
-		if w.primary {
+		if w.mode == primaryMedia {
 			delay = reuseWait
 		}
-	} else if w.primary {
+	} else if w.mode == regionalMedia && n >= reuseRequestBytes {
+		// A regional server may finish TLS quickly but take several seconds
+		// to produce the first media response, just as on a reused connection.
+		delay = remoteReuseWait
+	} else if w.mode == primaryMedia {
 		if c.retries != nil && c.retries.take(c.RemoteAddr().String()) {
 			delay = retryWait
 		} else {

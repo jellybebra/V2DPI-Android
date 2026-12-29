@@ -438,8 +438,10 @@ class ProfileTest {
         val manual = Profile(preset = Preset.CUSTOM, library = ServerLibrary(parseServer(reality)))
         for (section in listOf("route", "dns")) {
             val plan = rules(Profile(), section)
-            val rule = plan.single { it.has("domain_regex") }
-            val exact = plan.takeWhile { it !== rule }.filter { candidate ->
+            val numbered = plan.single { it.has("domain_regex") && it.optString("action") == "route" }
+            val rule = plan.single { it.has("domain_regex") && it.optString("action") != "route" }
+            assertTrue(plan.indexOf(numbered) < plan.indexOf(rule))
+            val exact = plan.takeWhile { it !== numbered }.filter { candidate ->
                 candidate.optJSONArray("domain")?.let { names ->
                     (0 until names.length()).any { names.getString(it) == regional }
                 } == true
@@ -448,24 +450,43 @@ class ProfileTest {
                 assertEquals("dpi", exact.single { it.optString("network") == "tcp" }.getString("outbound"))
                 assertEquals("reject", exact.single { it.optString("network") == "udp" }.getString("action"))
                 assertTrue(exact.all { it.getInt("port") == 443 })
+                assertEquals("tcp", numbered.getString("network"))
+                assertEquals(443, numbered.getInt("port"))
+                assertEquals("dpi", numbered.getString("outbound"))
             } else {
                 assertEquals("doh", exact.single().getString("server"))
+                assertEquals("doh", numbered.getString("server"))
             }
-            fun excluded(host: String): Boolean {
-                val match = plan.firstOrNull { candidate ->
-                    if (section == "route" && candidate.optString("network") == "udp") false
+            fun match(host: String, network: String = "tcp") =
+                plan.firstOrNull { candidate ->
+                    if (candidate.has("network") && candidate.optString("network") != network) false
                     else candidate.optJSONArray("domain")?.let { names ->
                         (0 until names.length()).any { names.getString(it) == host }
                     } == true || candidate.optJSONArray("domain_regex")?.let { names ->
                         (0 until names.length()).any { Regex(names.getString(it)).matches(host) }
                     } == true
                 }
-                return match?.optString("action") == "reject" || match?.optString("rcode") == "NXDOMAIN"
+            fun excluded(host: String): Boolean {
+                val first = match(host)
+                return first?.optString("action") == "reject" || first?.optString("rcode") == "NXDOMAIN"
+            }
+            for (group in listOf("gvnuxaxjvh-3gg6", "gvnuxaxjvh-3ggz", "hxb54vo-3gg6")) {
+                for (n in listOf("3", "6", "10", "99")) {
+                    val host = "rr$n---sn-$group.googlevideo.com"
+                    assertSame(host, numbered, match(host))
+                    if (section == "route") assertSame(host, rule, match(host, "udp"))
+                }
+                for (prefix in listOf("rr", "rrx", "rr123")) {
+                    val host = "$prefix---sn-$group.googlevideo.com"
+                    assertSame(host, rule, match(host))
+                }
+                for (other in listOf("r3---sn-$group.googlevideo.com", "rr3---sn-$group.c.youtube.com",
+                    "rr3---sn-$group.googlevideo.com.example.org", "rr3---sn-${group}x.googlevideo.com")) {
+                    assertNull(other, match(other))
+                }
             }
             for (host in catalog.youtube.blocked + catalog.youtube.probes + listOf(example,
-                "r1---sn-aj5go5-5i.googlevideo.com", "rr3---sn-gvnuxaxjvh-3gg6.googlevideo.com",
-                "rr4---sn-gvnuxaxjvh-3ggz.googlevideo.com", "rr6---sn-gvnuxaxjvh-3ggz.googlevideo.com",
-                "rr3---sn-hxb54vo-3gg6.googlevideo.com")) assertTrue(host, excluded(host))
+                "r1---sn-aj5go5-5i.googlevideo.com")) assertTrue(host, excluded(host))
             for (prefix in listOf("r1---sn-5goeen7y", "rr1---sn-5goeen7y", "r2---sn-aj5goc-5j",
                 "r3---sn-5go7yner", "rr5---sn-aj5go5-5p")) {
                 assertTrue(prefix, excluded("$prefix.googlevideo.com"))
@@ -492,10 +513,14 @@ class ProfileTest {
             for (route in listOf(Route.VLESS, Route.DIRECT)) {
                 val routed = manual.copy(routes = mapOf("youtube" to route))
                 assertFalse(rules(routed, section).any { it.has("domain_regex") })
-                val list = rules(manual.copy(custom = mapOf(example to route)), section)
-                val first = list.indexOfFirst { it.optJSONArray("domain_suffix")?.optString(0) == example }
-                assertTrue(first >= 0 && first < list.indexOfFirst { it.has("domain_regex") })
-                assertEquals("route", list[first].getString("action"))
+                for (host in listOf(example, "rr3---sn-hxb54vo-3gg6.googlevideo.com")) {
+                    val list = rules(manual.copy(custom = mapOf(host to route)), section)
+                    val first = list.indexOfFirst { it.optJSONArray("domain_suffix")?.optString(0) == host }
+                    assertTrue(first >= 0 && first < list.indexOfFirst { it.has("domain_regex") })
+                    assertEquals("route", list[first].getString("action"))
+                    if (section == "route") assertEquals(route.tag, list[first].getString("outbound"))
+                    else assertEquals(route.dns, list[first].getString("server"))
+                }
             }
         }
     }

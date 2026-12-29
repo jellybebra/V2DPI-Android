@@ -53,6 +53,17 @@ func TestMediaScope(t *testing.T) {
 		{mediaHost, false, media}, {mediaHost, true, media},
 		{"rr8---sn-8ph2xajvh-3ggl.googlevideo.com", false, primaryMedia},
 		{"RR1---sn-8ph2xajvh-3ggs.googlevideo.com.", true, primaryMedia},
+		{"RR99---sn-HXB54VO-3GG6.googlevideo.com.", true, regionalMedia},
+		{"rr2---sn-hxb54vo-gv8s.googlevideo.com", false, regionalMedia},
+		{"r2---sn-hxb54vo-gv8s.googlevideo.com", false, media},
+		{"rr1---sn-hxb54vo-3gg6x.googlevideo.com", false, media},
+		{"rr100---sn-hxb54vo-3gg6.googlevideo.com", false, regular},
+		{"rr1---sn-aj5goc-5x.googlevideo.com", false, compactMedia},
+		{"r5---sn-aj5go5-5p.googlevideo.com", true, compactMedia},
+		{"R3---sn-AJ4G55-J5.googlevideo.com.", false, compactMedia},
+		{"rr2---sn-aj5goc-5x.googlevideo.com", false, media},
+		{"rr5---sn-aj5go5-5p.googlevideo.com", false, media},
+		{"r3---sn-aj4g55-j5.googlevideo.com.example.org", false, regular},
 		{"rr1---sn-8ph2xajvh-3gglx.googlevideo.com", false, media}, {"redirector.googlevideo.com", false, regular},
 		{mediaHost + ".example.org", false, regular}, {"www.youtube.com", true, short},
 	} {
@@ -65,20 +76,26 @@ func TestMediaScope(t *testing.T) {
 }
 
 func TestMediaPreservesHandshakeAcrossWrites(t *testing.T) {
-	for _, compact := range []bool{false, true} {
-		title, step := "full", nextMediaRecord
-		if compact {
-			title, step = "compact", compactRecord
-		}
-		t.Run(title, func(t *testing.T) {
-			b := firstHello(t, mediaHost, compact)
+	for _, test := range []struct {
+		title, host string
+		short       bool
+		mode        pattern
+		step, cut   int
+	}{
+		{"full", mediaHost, false, media, nextMediaRecord, mediaChunk},
+		{"compact", mediaHost, true, media, compactRecord, compactChunk},
+		{"regional", "rr1---sn-hxb54vo-3gg6.googlevideo.com", false, regionalMedia, compactRecord, compactChunk},
+		{"backup", "rr1---sn-aj5goc-5x.googlevideo.com", false, compactMedia, compactRecord, compactChunk},
+	} {
+		t.Run(test.title, func(t *testing.T) {
+			b := firstHello(t, test.host, test.short)
 			for i := 1; i < len(b); i++ {
 				if _, _, more := frameHello(b[:i]); !more {
 					t.Fatalf("prefix %d accepted too early", i)
 				}
 			}
 			tail := []byte{20, 3, 3, 0, 1, 1, 23, 3, 3, 0, 3, 9, 8, 7}
-			out := &capture{}
+			out := &siteCapture{Conn: &capture{}}
 			c := &recordConn{Conn: out}
 			defer c.Close()
 			parts := [][]byte{b[:1], b[1:4], b[4:113], append(bytes.Clone(b[113:]), tail...)}
@@ -87,10 +104,13 @@ func TestMediaPreservesHandshakeAcrossWrites(t *testing.T) {
 					t.Fatalf("write: %d / %d, %v", n, len(part), err)
 				}
 			}
-			if !c.watch.active.Load() {
-				t.Fatal("watch was not armed")
+			if !c.watch.active.Load() || c.watch.mode != test.mode {
+				t.Fatalf("watch mode %d, want %d", c.watch.mode, test.mode)
 			}
-			wire := out.buf.Bytes()
+			if len(out.ends) != 2 || out.ends[0] != test.cut {
+				t.Fatalf("write boundaries %v, want first cut at %d", out.ends, test.cut)
+			}
+			wire := out.wire.Bytes()
 			if !bytes.HasSuffix(wire, tail) {
 				t.Fatal("following records were modified")
 			}
@@ -101,7 +121,11 @@ func TestMediaPreservesHandshakeAcrossWrites(t *testing.T) {
 					t.Fatal("bad header")
 				}
 				n := int(binary.BigEndian.Uint16(wire[3:5]))
-				if n < 1 || n > len(wire)-5 || len(plain) == 0 && n != firstMediaRecord || len(plain) > 0 && n > step {
+				want := test.step
+				if len(plain) == 0 {
+					want = firstMediaRecord
+				}
+				if n < 1 || n > len(wire)-5 || n != min(want, len(b)-5-len(plain)) {
 					t.Fatalf("bad record size %d", n)
 				}
 				plain = append(plain, wire[5:5+n]...)
@@ -118,6 +142,52 @@ func TestMediaPreservesHandshakeAcrossWrites(t *testing.T) {
 			if mode != regular || more || !bytes.Equal(actual, truncated) {
 				t.Fatal("incomplete TLS message modified")
 			}
+		})
+	}
+}
+
+func TestRegionalFirstResponseDeadline(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		mode pattern
+		size int
+		wait time.Duration
+	}{
+		{"regional video", regionalMedia, reuseRequestBytes, remoteReuseWait},
+		{"small regional request", regionalMedia, reuseRequestBytes - 1, remoteWait},
+		{"regular video", media, reuseRequestBytes, remoteWait},
+		{"compact backup", compactMedia, reuseRequestBytes, remoteWait},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				local, peer := net.Pipe()
+				defer peer.Close()
+				c := &recordConn{Conn: local, ready: true}
+				defer c.Close()
+				c.startWatch(test.mode)
+				reply := func() {
+					go func() { _, _ = peer.Write([]byte("reply")) }()
+					if _, err := io.ReadFull(c, make([]byte, 5)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				reply()
+				c.demand(test.size)
+				time.Sleep(test.wait - time.Millisecond)
+				reply() // A late first response must cancel the pending timer.
+				time.Sleep(test.wait)
+				c.demand(test.size)
+				time.Sleep(test.wait - time.Millisecond)
+				c.demand(test.size)
+				if err := peer.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+					t.Fatal("connection closed before deadline")
+				}
+				time.Sleep(time.Millisecond)
+				synctest.Wait()
+				if peer.SetReadDeadline(time.Now().Add(time.Second)) == nil {
+					t.Fatal("additional request extended the deadline")
+				}
+			})
 		})
 	}
 }
@@ -149,7 +219,7 @@ func TestStartupWatch(t *testing.T) {
 				defer peer.Close()
 				c := &recordConn{Conn: local, ready: true}
 				defer c.Close()
-				c.startWatch(false)
+				c.startWatch(media)
 				receive := func(n int) {
 					if n == 0 {
 						return
@@ -208,7 +278,7 @@ func TestPrimaryTimeouts(t *testing.T) {
 		for _, delay := range []time.Duration{firstWait, retryWait, firstWait} {
 			local, peer := net.Pipe()
 			c := &recordConn{Conn: local, ready: true, retries: &history}
-			c.startWatch(true)
+			c.startWatch(primaryMedia)
 			go func() { _, _ = peer.Write([]byte("reply")) }()
 			if _, err := io.ReadFull(c, make([]byte, 5)); err != nil {
 				t.Fatal(err)
@@ -238,7 +308,7 @@ func TestPrimaryLateFirstReplyKeepsStreamOpen(t *testing.T) {
 		var slot retrySlot
 		c := &recordConn{Conn: local, ready: true, retries: &slot}
 		defer c.Close()
-		c.startWatch(true)
+		c.startWatch(primaryMedia)
 		reply := func() {
 			go func() { _, _ = peer.Write([]byte("reply")) }()
 			if _, err := io.ReadFull(c, make([]byte, 5)); err != nil {
@@ -267,7 +337,7 @@ func TestPrimaryRetryCanRecover(t *testing.T) {
 		for attempt, replyAt := range []time.Duration{0, 300 * time.Millisecond, 1723 * time.Millisecond} {
 			local, peer := net.Pipe()
 			c := &recordConn{Conn: local, ready: true, retries: &slot}
-			c.startWatch(true)
+			c.startWatch(primaryMedia)
 			readReply := func() {
 				go func() { _, _ = peer.Write([]byte("reply")) }()
 				if _, err := io.ReadFull(c, make([]byte, 5)); err != nil {

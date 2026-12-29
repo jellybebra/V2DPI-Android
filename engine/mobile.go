@@ -70,6 +70,8 @@ const (
 	pacedSite
 	media
 	primaryMedia
+	regionalMedia
+	compactMedia
 )
 
 // Both full and compact player handshakes need their first write paced.
@@ -127,7 +129,18 @@ func frameHello(data []byte) (wire []byte, mode pattern, incomplete bool) {
 	extra := 10
 	step := nextMediaRecord
 	if isMedia {
-		if end < largeHello {
+		mode = media
+		label := strings.ToLower(labels[0])
+		number, group, _ := strings.Cut(label, "---sn-")
+		switch {
+		case group == "8ph2xajvh-3ggl" || group == "8ph2xajvh-3ggs":
+			mode = primaryMedia
+		case strings.HasPrefix(number, "rr") && (group == "hxb54vo-3gg6" || group == "hxb54vo-gv8s"):
+			mode = regionalMedia
+		case label == "rr1---sn-aj5goc-5x" || label == "r5---sn-aj5go5-5p" || label == "r3---sn-aj4g55-j5":
+			mode = compactMedia
+		}
+		if end < largeHello || mode == compactMedia || mode == regionalMedia {
 			step = compactRecord
 		}
 		extra = 5 * (1 + end/step)
@@ -146,11 +159,6 @@ func frameHello(data []byte) (wire []byte, mode pattern, incomplete bool) {
 		}
 		appendRecord(end)
 		wire = append(wire, data[end:]...)
-		mode = media
-		_, group, _ := strings.Cut(strings.ToLower(labels[0]), "---sn-")
-		if group == "8ph2xajvh-3ggl" || group == "8ph2xajvh-3ggs" {
-			mode = primaryMedia
-		}
 		return wire, mode, false
 	}
 	// Limit longer TCP pacing to the exact login hosts measured on Android.
@@ -214,12 +222,12 @@ func (c *recordConn) Write(data []byte) (int, error) {
 	}
 	c.ready = true
 	c.pending = nil
-	if mode == media || mode == primaryMedia {
+	if mode == media || mode == primaryMedia || mode == regionalMedia || mode == compactMedia {
 		cut := mediaChunk
-		if int(binary.BigEndian.Uint16(data[3:5]))+5 < largeHello {
+		if int(binary.BigEndian.Uint16(data[3:5]))+5 < largeHello || mode == compactMedia || mode == regionalMedia {
 			cut = compactChunk
 		}
-		c.startWatch(mode == primaryMedia)
+		c.startWatch(mode)
 		if err := send(c.Conn, wire[:cut]); err != nil {
 			c.stopWatch()
 			return 0, err

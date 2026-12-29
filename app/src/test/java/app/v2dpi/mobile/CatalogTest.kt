@@ -44,6 +44,40 @@ class CatalogTest {
         }
     }
 
+    @Test fun exactCacheBlockAndItsProbeTakePriorityOverNumberedExceptions() {
+        val blocked = "rr9---sn-hxb54vo-3gg6.googlevideo.com"
+        val probe = blocked.replace(".googlevideo.com", ".c.youtube.com")
+        val raw = next { it.getJSONObject("youtube").getJSONArray("blocked").put(blocked) }
+        val config = JSONObject(networkOptions(Profile(), requireNotNull(Catalog.newer(raw, current))))
+        for (section in listOf("route", "dns")) {
+            val rows = config.getJSONObject(section).getJSONArray("rules")
+            val plan = (0 until rows.length()).map(rows::getJSONObject)
+            val allow = plan.indexOfFirst { it.has("domain_regex") && it.optString("action") == "route" }
+            val reject = plan.take(allow).single { rule ->
+                val names = rule.optJSONArray("domain") ?: return@single false
+                (0 until names.length()).map(names::getString).containsAll(listOf(blocked, probe))
+            }
+            if (section == "route") {
+                assertEquals("reject", reject.getString("action"))
+                assertEquals(443, reject.getInt("port"))
+                assertFalse(reject.has("network"))
+            } else assertEquals("NXDOMAIN", reject.getString("rcode"))
+        }
+    }
+
+    @Test fun onlyKnownGroupsWithSignedExceptionsExpand() {
+        val raw = next { shared ->
+            val youtube = shared.getJSONObject("youtube")
+            youtube.getJSONArray("groups").put("example")
+            youtube.put("regionalTcp", JSONArray(listOf(
+                "rr1---sn-example.googlevideo.com", "rr1---sn-hxb54vo-3gg6.googlevideo.com")))
+        }
+        val patterns = requireNotNull(Catalog.newer(raw, current)).youtube.tcpPatterns.map(::Regex)
+        assertTrue(patterns.any { it.matches("rr2---sn-hxb54vo-3gg6.googlevideo.com") })
+        assertFalse(patterns.any { it.matches("rr2---sn-example.googlevideo.com") })
+        assertFalse(patterns.any { it.matches("rr2---sn-gvnuxaxjvh-3gg6.googlevideo.com") })
+    }
+
     @Test fun updatesChangeInheritedRoutesButNeverRewriteTheUserProfile() {
         val raw = next { shared ->
             shared.getJSONObject("domains").getJSONArray("discord").put("files.example.org")

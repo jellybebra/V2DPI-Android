@@ -41,6 +41,14 @@ internal class CacheRules(source: JSONObject) {
             it.substringAfter("---sn-").removeSuffix(".googlevideo.com") in groups })
     }
     val probes = blocked.map { it.removeSuffix(".googlevideo.com") + ".c.youtube.com" }
+    // The signed catalog carries the regional TCP exceptions as exact names
+    // for older clients. Only expand the measured groups, never remote regexes.
+    private val regionalGroups = groups.filter { group ->
+        group in setOf("gvnuxaxjvh-3gg6", "gvnuxaxjvh-3ggz", "hxb54vo-3gg6") &&
+            regionalTcp.any { it.endsWith("---sn-$group.googlevideo.com") }
+    }
+    val tcpPatterns = if (regionalGroups.isEmpty()) emptyList() else listOf(
+        "^rr[0-9]{1,2}---sn-(" + regionalGroups.joinToString("|") + """)\.googlevideo\.com$""")
     // Generate the same bounded matcher as the desktop. No remote regex or engine JSON.
     val patterns = if (groups.isEmpty()) emptyList() else listOf(
         "^rr[^.]*---sn-(" + groups.joinToString("|") + """)\.googlevideo\.com$""")

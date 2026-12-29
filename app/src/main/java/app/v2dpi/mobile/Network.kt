@@ -170,6 +170,13 @@ fun networkOptions(settings: Profile, catalog: Catalog): String {
                         rules.put(obj(key to names, "port" to 443, "action" to "reject", "no_drop" to true))
                     }
                     exclude("domain", skipped)
+                    // Explicit exclusions and probes still win. For the other
+                    // numbered caches allow DNS + TCP while leaving UDP closed.
+                    if (caches.tcpPatterns.isNotEmpty()) {
+                        dnsRules.put(obj("domain_regex" to caches.tcpPatterns, "action" to "route", "server" to "doh"))
+                        rules.put(obj("domain_regex" to caches.tcpPatterns, "network" to "tcp", "port" to 443,
+                            "action" to "route", "outbound" to "dpi"))
+                    }
                     exclude("domain_regex", caches.patterns)
                 }
             }
