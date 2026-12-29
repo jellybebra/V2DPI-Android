@@ -451,7 +451,13 @@ class ProfileTest {
             for (host in catalog.youtube.blocked + catalog.youtube.probes + listOf(example,
                 "r1---sn-aj5go5-5i.googlevideo.com", "rr3---sn-gvnuxaxjvh-3gg6.googlevideo.com",
                 "rr3---sn-hxb54vo-3gg6.googlevideo.com")) assertTrue(host, excluded(host))
+            for (prefix in listOf("r1---sn-5goeen7y", "rr1---sn-5goeen7y", "r2---sn-aj5goc-5j",
+                "r3---sn-5go7yner", "rr5---sn-aj5go5-5p")) {
+                assertTrue(prefix, excluded("$prefix.googlevideo.com"))
+                assertTrue(prefix, excluded("$prefix.c.youtube.com"))
+            }
             for (host in catalog.youtube.regionalTcp + listOf("googlevideo.com", "redirector.googlevideo.com",
+                "rr5---sn-5goeen7y.googlevideo.com", "rr5---sn-5goeen7y.c.youtube.com",
                 "rr8---sn-8ph2xajvh-3ggl.googlevideo.com", "rr1---sn-8ph2xajvh-3ggs.googlevideo.com",
                 "rr4---sn-8ph2xajvh-8vbl.googlevideo.com", "rr4---sn-gvnuxaxjvh-3ggl.googlevideo.com",
                 "r4---sn-ug5onuxaxjvh-n8v6.googlevideo.com", "rr8---sn-aj5go5-53.googlevideo.com",

@@ -1,0 +1,15 @@
+host,example_video,no_reply_player_connections_36,media_status_36,tries_36,median_ms_36,media_status_37,tries_37,median_ms_37,probe_status_36,probe_ms_36,probe_status_37,probe_ms_37
+r1---sn-5goeen7y.googlevideo.com,bWTUP000apg,55,connect_SSLHandshakeException,3,1023,dns_UnknownHostException,3,0,connect_SocketTimeoutException,4987,dns_UnknownHostException,1
+r1---sn-ug5onuxaxjvh-n8v6.googlevideo.com,,0,HTTP_204,3,133,HTTP_204,3,122,,,,
+r2---sn-5go7yner.googlevideo.com,atz4gzB7ykY,19,connect_SSLHandshakeException,3,1010,dns_UnknownHostException,3,0,connect_SocketTimeoutException,4989,dns_UnknownHostException,0
+r2---sn-aj5go5-5i.googlevideo.com,VPZD_aij8H0,8,connect_SSLHandshakeException,3,1011,dns_UnknownHostException,3,0,connect_SocketTimeoutException,4986,dns_UnknownHostException,1
+r2---sn-aj5goc-5j.googlevideo.com,VOlGMu6FtxA,16,connect_SSLHandshakeException,3,1012,dns_UnknownHostException,3,0,connect_SocketTimeoutException,4982,dns_UnknownHostException,0
+r3---sn-5go7yner.googlevideo.com,KbQGEX3smIk,8,connect_SSLHandshakeException,3,1007,dns_UnknownHostException,3,1,connect_SocketTimeoutException,4984,dns_UnknownHostException,0
+r3---sn-5goeen7y.googlevideo.com,KbQGEX3smIk,22,connect_SSLHandshakeException,3,1021,dns_UnknownHostException,3,0,connect_SocketTimeoutException,4980,dns_UnknownHostException,1
+r3---sn-aj5go5-5p.googlevideo.com,9gNyFF03Gpo,10,connect_SSLHandshakeException,3,1010,dns_UnknownHostException,3,0,connect_SocketTimeoutException,4987,dns_UnknownHostException,1
+r4---sn-5go7yner.googlevideo.com,HaXeqIkTwu4,18,connect_SSLHandshakeException,3,1012,dns_UnknownHostException,3,0,connect_SocketTimeoutException,4987,dns_UnknownHostException,0
+r4---sn-aj5go5-53.googlevideo.com,n5PyzCG1Xbw,9,connect_SSLHandshakeException,3,1012,dns_UnknownHostException,3,0,connect_SocketTimeoutException,4987,dns_UnknownHostException,1
+rr1---sn-5goeen7y.googlevideo.com,jNEjw1fMk-8,2,connect_SSLHandshakeException,3,1021,dns_UnknownHostException,3,1,connect_SocketTimeoutException,4970,dns_UnknownHostException,0
+rr1---sn-8ph2xajvh-3ggs.googlevideo.com,,0,HTTP_204,3,37,HTTP_204,3,56,,,,
+rr3---sn-8ph2xajvh-3ggl.googlevideo.com,,0,HTTP_204,3,41,HTTP_204,3,57,,,,
+rr5---sn-aj5go5-5p.googlevideo.com,dJ3rb_o1wbs,2,connect_SSLHandshakeException,3,1011,dns_UnknownHostException,3,0,connect_SocketTimeoutException,4970,dns_UnknownHostException,1
