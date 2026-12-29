@@ -1,5 +1,5 @@
 {
-  "revision": 37,
+  "revision": 38,
   "shared": {
     "android": [
       {
@@ -200,6 +200,9 @@
         "pinimg.com",
         "pin.it"
       ],
+      "portwatch": [
+        "portwatch-vi.xyz"
+      ],
       "protonCrl": [
         "yr2.c.lencr.org"
       ],
@@ -232,8 +235,7 @@
         "tdesktop.com",
         "telegra.ph",
         "telesco.pe",
-        "telegram-cdn.org",
-        "telegramdownload.com"
+        "telegram-cdn.org"
       ],
       "twitch": [
         "twitch.tv",
