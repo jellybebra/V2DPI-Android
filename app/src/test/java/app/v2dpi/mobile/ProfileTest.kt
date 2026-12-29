@@ -433,10 +433,24 @@ class ProfileTest {
             return (0 until list.length()).map(list::getJSONObject)
         }
         val example = "rr5---sn-u14g55-5m.googlevideo.com"
+        val regional = "rr5---sn-gvnuxaxjvh-3ggz.googlevideo.com"
+        assertTrue(regional in catalog.youtube.regionalTcp)
         val manual = Profile(preset = Preset.CUSTOM, library = ServerLibrary(parseServer(reality)))
         for (section in listOf("route", "dns")) {
             val plan = rules(Profile(), section)
             val rule = plan.single { it.has("domain_regex") }
+            val exact = plan.takeWhile { it !== rule }.filter { candidate ->
+                candidate.optJSONArray("domain")?.let { names ->
+                    (0 until names.length()).any { names.getString(it) == regional }
+                } == true
+            }
+            if (section == "route") {
+                assertEquals("dpi", exact.single { it.optString("network") == "tcp" }.getString("outbound"))
+                assertEquals("reject", exact.single { it.optString("network") == "udp" }.getString("action"))
+                assertTrue(exact.all { it.getInt("port") == 443 })
+            } else {
+                assertEquals("doh", exact.single().getString("server"))
+            }
             fun excluded(host: String): Boolean {
                 val match = plan.firstOrNull { candidate ->
                     if (section == "route" && candidate.optString("network") == "udp") false
@@ -450,6 +464,7 @@ class ProfileTest {
             }
             for (host in catalog.youtube.blocked + catalog.youtube.probes + listOf(example,
                 "r1---sn-aj5go5-5i.googlevideo.com", "rr3---sn-gvnuxaxjvh-3gg6.googlevideo.com",
+                "rr4---sn-gvnuxaxjvh-3ggz.googlevideo.com", "rr6---sn-gvnuxaxjvh-3ggz.googlevideo.com",
                 "rr3---sn-hxb54vo-3gg6.googlevideo.com")) assertTrue(host, excluded(host))
             for (prefix in listOf("r1---sn-5goeen7y", "rr1---sn-5goeen7y", "r2---sn-aj5goc-5j",
                 "r3---sn-5go7yner", "rr5---sn-aj5go5-5p")) {
