@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"io"
 	"net"
+	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -18,37 +19,69 @@ import (
 	M "github.com/sagernet/sing/common/metadata"
 )
 
-type mobile struct {
-	adapter.Outbound
-	retries retrySlot
+type mobileOptions struct {
+	option.DialerOptions
+	YouTubeQUIC     bool     `json:"youtube_quic,omitempty"`
+	YouTubeFallback []string `json:"youtube_tcp_fallback,omitempty"`
 }
 
-func newMobile(ctx context.Context, r adapter.Router, l log.ContextLogger, tag string, o option.DirectOutboundOptions) (adapter.Outbound, error) {
-	ob, err := direct.NewOutbound(ctx, r, l, tag, o)
+type mobile struct {
+	adapter.Outbound
+	retries     mediaRetries
+	spares      map[string]string
+	youtubeQUIC bool
+}
+
+func newMobile(ctx context.Context, r adapter.Router, l log.ContextLogger, tag string, o mobileOptions) (adapter.Outbound, error) {
+	spares := make(map[string]string, len(o.YouTubeFallback))
+	for _, primary := range o.YouTubeFallback {
+		spare := mediaSpare(primary)
+		if spare == "" || spares[primary] != "" {
+			return nil, os.ErrInvalid
+		}
+		spares[primary] = spare
+	}
+	ob, err := direct.NewOutbound(ctx, r, l, tag, option.DirectOutboundOptions{DialerOptions: o.DialerOptions})
 	if err != nil {
 		return nil, err
 	}
-	return &mobile{Outbound: ob}, nil
+	return &mobile{Outbound: ob, spares: spares, youtubeQUIC: o.YouTubeQUIC}, nil
 }
 
 func (m *mobile) Type() string { return "mobile" }
 func (m *mobile) DialContext(ctx context.Context, network string, to M.Socksaddr) (net.Conn, error) {
-	c, err := m.Outbound.DialContext(ctx, network, to)
+	dialStarted := time.Now()
+	var c net.Conn
+	var err error
+	if spare := m.spareFor(ctx, network, to); spare != "" {
+		c, err = m.dialMedia(ctx, to, M.Socksaddr{Fqdn: spare, Port: 443})
+	} else {
+		c, err = m.Outbound.DialContext(ctx, network, to)
+	}
+	if err == nil && network == "udp" && m.youtubeQUIC && mediaQUICPeer(ctx, to) {
+		if err := prepareQUIC(ctx, c.Write); err != nil {
+			_ = c.Close()
+			return nil, err
+		}
+	}
 	if err != nil || network != "tcp" {
 		return c, err
 	}
-	return &recordConn{Conn: c, retries: &m.retries}, nil
+	return &recordConn{Conn: c, retries: &m.retries, dialStarted: dialStarted}, nil
 }
 
 // The first TLS record may span several TUN reads. Hold at most one plaintext
 // record. After that, all bytes are relayed normally in both directions.
 type recordConn struct {
 	net.Conn
-	writeMu sync.Mutex
-	ready   bool
-	pending []byte
-	watch   startupWatch
-	retries *retrySlot
+	readMu      sync.Mutex
+	stream      mediaRecords
+	writeMu     sync.Mutex
+	ready       bool
+	pending     []byte
+	watch       startupWatch
+	retries     *mediaRetries
+	dialStarted time.Time
 }
 
 const (
@@ -71,8 +104,18 @@ const (
 	media
 	primaryMedia
 	regionalMedia
+	slowGG6Media
+	slowGV8SMedia
 	compactMedia
 )
+
+func (p pattern) compact(helloSize int) bool {
+	return helloSize < largeHello || p == compactMedia || p.regional()
+}
+
+func (p pattern) regional() bool {
+	return p == regionalMedia || p == slowGG6Media || p == slowGV8SMedia
+}
 
 // Both full and compact player handshakes need their first write paced.
 // Subsequent records, including the video itself, use normal TCP writes.
@@ -135,12 +178,16 @@ func frameHello(data []byte) (wire []byte, mode pattern, incomplete bool) {
 		switch {
 		case group == "8ph2xajvh-3ggl" || group == "8ph2xajvh-3ggs":
 			mode = primaryMedia
+		case label == "rr1---sn-hxb54vo-3gg6":
+			mode = slowGG6Media
+		case label == "rr1---sn-hxb54vo-gv8s":
+			mode = slowGV8SMedia
 		case strings.HasPrefix(number, "rr") && (group == "hxb54vo-3gg6" || group == "hxb54vo-gv8s"):
 			mode = regionalMedia
 		case label == "rr1---sn-aj5goc-5x" || label == "r5---sn-aj5go5-5p" || label == "r3---sn-aj4g55-j5":
 			mode = compactMedia
 		}
-		if end < largeHello || mode == compactMedia || mode == regionalMedia {
+		if mode.compact(end) {
 			step = compactRecord
 		}
 		extra = 5 * (1 + end/step)
@@ -222,9 +269,9 @@ func (c *recordConn) Write(data []byte) (int, error) {
 	}
 	c.ready = true
 	c.pending = nil
-	if mode == media || mode == primaryMedia || mode == regionalMedia || mode == compactMedia {
+	if mode == media || mode == primaryMedia || mode.regional() || mode == compactMedia {
 		cut := mediaChunk
-		if int(binary.BigEndian.Uint16(data[3:5]))+5 < largeHello || mode == compactMedia || mode == regionalMedia {
+		if mode.compact(int(binary.BigEndian.Uint16(data[3:5])) + 5) {
 			cut = compactChunk
 		}
 		c.startWatch(mode)

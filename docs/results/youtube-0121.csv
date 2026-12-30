@@ -1,0 +1,5 @@
+version,video_id,seek_to_ms,elapsed_ms,first_1440p_ms,last_1440p_ms,fresh_1440p_frames,max_1440p_sample_gap_ms,buffering_samples,buffering_first_anchor_ms
+0.1.20,17B2Kh6U2sk,120000,21780,,,0,,0,
+0.1.20,4xJSIsPx5iw,120000,18500,1750,18500,243,7170,9,124025
+0.1.21,17B2Kh6U2sk,120000,27550,1030,27550,1616,820,0,
+0.1.21,4xJSIsPx5iw,120000,27280,100,27280,681,810,0,

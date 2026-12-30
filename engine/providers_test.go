@@ -141,7 +141,7 @@ type testPacketSink struct {
 }
 
 func (s *testPacketSink) WriteTo(p []byte, to net.Addr) (int, error) {
-	if len(p) == 0 || !bytes.Equal(p, warpInitial) || to.String() != "192.0.2.3:443" {
+	if len(p) == 0 || !bytes.Equal(p, quicInitial) || to.String() != "192.0.2.3:443" {
 		s.failed = true
 	}
 	s.count++

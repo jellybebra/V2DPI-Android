@@ -22,8 +22,8 @@ fun networkOptions(settings: Profile, catalog: Catalog): String {
     )
 
     val servers = JSONArray().put(dns("doh"))
-    val outbounds = JSONArray().put(obj("type" to "direct", "tag" to "direct"))
-        .put(obj("type" to "mobile", "tag" to "dpi"))
+    val mobile = obj("type" to "mobile", "tag" to "dpi")
+    val outbounds = JSONArray().put(obj("type" to "direct", "tag" to "direct")).put(mobile)
     if (profile.usesServer()) {
         val server = requireNotNull(profile.server)
         servers.put(dns("private-doh").put("detour", "vless"))
@@ -159,6 +159,10 @@ fun networkOptions(settings: Profile, catalog: Catalog): String {
                     // The player's exact DNS/TCP exceptions take priority over a regional
                     // group. Preserve local custom rules and all non-DPI routes above.
                     val caches = catalog.youtube
+                    // Only the built-in profile can try a second TCP endpoint. A
+                    // custom route may intentionally isolate either of the two.
+                    if (profile.preset == Preset.BUILTIN && caches.tcpFallback.isNotEmpty())
+                        mobile.put("youtube_tcp_fallback", JSONArray(caches.tcpFallback))
                     if (caches.regionalTcp.isNotEmpty()) {
                         dnsRules.put(obj("domain" to caches.regionalTcp, "action" to "route", "server" to "doh"))
                         addSites(Route.DPI, caches.regionalTcp, exact = true)
@@ -178,6 +182,16 @@ fun networkOptions(settings: Profile, catalog: Catalog): String {
                             "action" to "route", "outbound" to "dpi"))
                     }
                     exclude("domain_regex", caches.patterns)
+                    if (profile.preset == Preset.BUILTIN && caches.quicPeers.isNotEmpty()) {
+                        mobile.put("youtube_quic", true)
+                        // A connected socket binds the entire flow to this single peer.
+                        for ((host, address) in caches.quicPeers) {
+                            rules.put(obj("type" to "logical", "mode" to "and", "rules" to listOf(
+                                obj("domain" to listOf(host), "protocol" to "quic", "network" to "udp", "port" to 443),
+                                obj("ip_cidr" to listOf("$address/32")),
+                            ), "udp_connect" to true, "action" to "route", "outbound" to "dpi"))
+                        }
+                    }
                 }
             }
             // Only the storefront needs different TCP pacing. Game downloads,

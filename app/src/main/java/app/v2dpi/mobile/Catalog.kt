@@ -47,6 +47,28 @@ internal class CacheRules(source: JSONObject) {
         group in setOf("gvnuxaxjvh-3gg6", "gvnuxaxjvh-3ggz", "hxb54vo-3gg6") &&
             regionalTcp.any { it.endsWith("---sn-$group.googlevideo.com") }
     }
+    // A signed update can withdraw a primary or exclude its spare. Never
+    // expand a pair to neighbouring numbers or accept a remote redirect.
+    val tcpFallback = listOf(
+        "rr1---sn-gvnuxaxjvh-3gg6" to "rr2---sn-gvnuxaxjvh-3gg6",
+        "rr5---sn-gvnuxaxjvh-3ggz" to "rr6---sn-gvnuxaxjvh-3ggz",
+    ).mapNotNull { (primary, spare) ->
+        "$primary.googlevideo.com".takeIf { it in regionalTcp && "$spare.googlevideo.com" !in blocked }
+    }
+    // A changed address stays on the regular TCP path. Signed exclusions
+    // and regional TCP-only groups take precedence over this short list.
+    val quicPeers = mapOf(
+        "rr3---sn-8ph2xajvh-3ggl.googlevideo.com" to "128.75.235.206",
+        "rr5---sn-8ph2xajvh-3ggl.googlevideo.com" to "128.75.235.208",
+        "rr6---sn-8ph2xajvh-3ggl.googlevideo.com" to "128.75.235.209",
+        "rr2---sn-8ph2xajvh-3ggs.googlevideo.com" to "89.113.122.109",
+        "r7---sn-ug5onuxaxjvh-n8v6.googlevideo.com" to "188.43.61.146",
+        "rr7---sn-ug5onuxaxjvh-n8v6.googlevideo.com" to "188.43.61.146",
+    ).filterKeys { host ->
+        host !in blocked && host !in regionalTcp &&
+            host.substringAfter("---sn-").removeSuffix(".googlevideo.com") !in groups
+    }
+
     val tcpPatterns = if (regionalGroups.isEmpty()) emptyList() else listOf(
         "^rr[0-9]{1,2}---sn-(" + regionalGroups.joinToString("|") + """)\.googlevideo\.com$""")
     // Generate the same bounded matcher as the desktop. No remote regex or engine JSON.

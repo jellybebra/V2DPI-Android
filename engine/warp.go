@@ -5,12 +5,10 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/x509"
-	_ "embed"
 	"encoding/base64"
 	"errors"
 	"net"
 	"net/netip"
-	"time"
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/adapter/outbound"
@@ -111,24 +109,9 @@ func newWarp(ctx context.Context, _ adapter.Router, _ log.ContextLogger, tag str
 	}, nil
 }
 
-//go:embed payload/quic_initial_www_google_com.bin
-var warpInitial []byte
-
-// Match V2DPI's WARP-only UDP rule. The actual MASQUE datagrams and peer
-// verification are handled entirely by Xray. No other route uses this socket.
+// The actual MASQUE datagrams and peer verification are handled by Xray.
 func prepareWarp(ctx context.Context, packet net.PacketConn, destination net.Addr) error {
-	for range 6 {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if _, err := packet.WriteTo(warpInitial, destination); err != nil {
-			return err
-		}
-	}
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-time.After(8 * time.Millisecond):
-		return nil
-	}
+	return prepareQUIC(ctx, func(data []byte) (int, error) {
+		return packet.WriteTo(data, destination)
+	})
 }

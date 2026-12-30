@@ -165,7 +165,7 @@ func warpClient(addresses []string, p *platform) *http.Client {
 				}
 				conn, err := d.DialContext(ctx, "tcp4", net.JoinHostPort(ip.String(), "443"))
 				if err == nil {
-					return &recordConn{Conn: conn, retries: &retrySlot{}}, nil
+					return &recordConn{Conn: conn, retries: &mediaRetries{}}, nil
 				}
 			}
 			return nil, os.ErrNotExist

@@ -35,7 +35,7 @@ func build(raw []byte, p *platform, signals *serverSignal) (*box.Box, error) {
 	tun.RegisterInbound(in)
 	out := outbound.NewRegistry()
 	direct.RegisterOutbound(out)
-	outbound.Register[option.DirectOutboundOptions](out, "mobile", newMobile)
+	outbound.Register[mobileOptions](out, "mobile", newMobile)
 	outbound.Register[telegramOptions](out, "telegram-ws", signals.newTelegram)
 	outbound.Register[serverOptions](out, "vless", signals.create)
 	outbound.Register[priorityOptions](out, "priority", signals.newPriority)

@@ -54,7 +54,12 @@ func TestMediaScope(t *testing.T) {
 		{"rr8---sn-8ph2xajvh-3ggl.googlevideo.com", false, primaryMedia},
 		{"RR1---sn-8ph2xajvh-3ggs.googlevideo.com.", true, primaryMedia},
 		{"RR99---sn-HXB54VO-3GG6.googlevideo.com.", true, regionalMedia},
+		{"RR1---sn-HXB54VO-3GG6.googlevideo.com.", true, slowGG6Media},
+		{"rr2---sn-hxb54vo-3gg6.googlevideo.com", false, regionalMedia},
+		{"r1---sn-hxb54vo-3gg6.googlevideo.com", true, media},
 		{"rr2---sn-hxb54vo-gv8s.googlevideo.com", false, regionalMedia},
+		{"rr1---sn-hxb54vo-gv8s.googlevideo.com", false, slowGV8SMedia},
+		{"r1---sn-hxb54vo-gv8s.googlevideo.com", false, media},
 		{"r2---sn-hxb54vo-gv8s.googlevideo.com", false, media},
 		{"rr1---sn-hxb54vo-3gg6x.googlevideo.com", false, media},
 		{"rr100---sn-hxb54vo-3gg6.googlevideo.com", false, regular},
@@ -84,7 +89,7 @@ func TestMediaPreservesHandshakeAcrossWrites(t *testing.T) {
 	}{
 		{"full", mediaHost, false, media, nextMediaRecord, mediaChunk},
 		{"compact", mediaHost, true, media, compactRecord, compactChunk},
-		{"regional", "rr1---sn-hxb54vo-3gg6.googlevideo.com", false, regionalMedia, compactRecord, compactChunk},
+		{"regional", "rr1---sn-hxb54vo-3gg6.googlevideo.com", false, slowGG6Media, compactRecord, compactChunk},
 		{"backup", "rr1---sn-aj5goc-5x.googlevideo.com", false, compactMedia, compactRecord, compactChunk},
 	} {
 		t.Run(test.title, func(t *testing.T) {
@@ -274,7 +279,7 @@ func TestRetrySlot(t *testing.T) {
 
 func TestPrimaryTimeouts(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		var history retrySlot
+		var history mediaRetries
 		for _, delay := range []time.Duration{firstWait, retryWait, firstWait} {
 			local, peer := net.Pipe()
 			c := &recordConn{Conn: local, ready: true, retries: &history}
@@ -305,7 +310,7 @@ func TestPrimaryLateFirstReplyKeepsStreamOpen(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		local, peer := net.Pipe()
 		defer peer.Close()
-		var slot retrySlot
+		var slot mediaRetries
 		c := &recordConn{Conn: local, ready: true, retries: &slot}
 		defer c.Close()
 		c.startWatch(primaryMedia)
@@ -322,7 +327,7 @@ func TestPrimaryLateFirstReplyKeepsStreamOpen(t *testing.T) {
 		reply()
 		time.Sleep(3 * time.Second)
 		synctest.Wait()
-		if slot.take(c.RemoteAddr().String()) {
+		if slot.primary.take(c.RemoteAddr().String()) {
 			t.Fatal("healthy connection marked as failed")
 		}
 		reply()
@@ -333,7 +338,7 @@ func TestPrimaryLateFirstReplyKeepsStreamOpen(t *testing.T) {
 // independent connection to that endpoint still gets a full first attempt.
 func TestPrimaryRetryCanRecover(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		var slot retrySlot
+		var slot mediaRetries
 		for attempt, replyAt := range []time.Duration{0, 300 * time.Millisecond, 1723 * time.Millisecond} {
 			local, peer := net.Pipe()
 			c := &recordConn{Conn: local, ready: true, retries: &slot}
@@ -363,5 +368,110 @@ func TestPrimaryRetryCanRecover(t *testing.T) {
 			peer.Close()
 		}
 		time.Sleep(retryWindow)
+	})
+}
+
+func TestRepeatedRegionalTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var history mediaRetries
+		// Model the player retrying the same connection shortly after a
+		// 4.2s timeout. An open stream and other regional names stay unchanged.
+		for _, tc := range []struct {
+			mode     pattern
+			received int
+			wait     time.Duration
+			reply    bool
+		}{
+			{slowGG6Media, 4876, remoteReuseWait, false},
+			{slowGV8SMedia, 203, remoteReuseWait, true},
+			{regionalMedia, 4876, remoteReuseWait, true},
+			{slowGG6Media, startupBytes, remoteReuseWait, true},
+			{slowGG6Media, 4876, remoteWait, true},
+			{slowGG6Media, 4876, remoteReuseWait, true},
+			{slowGV8SMedia, 203, remoteReuseWait, false},
+			{slowGG6Media, 4876, remoteReuseWait, true},
+			{slowGV8SMedia, 203, remoteWait, true},
+		} {
+			local, peer := net.Pipe()
+			c := &recordConn{Conn: local, ready: true, retries: &history}
+			c.dialStarted = time.Now()
+			c.startWatch(tc.mode)
+			receive := func(n int) {
+				go func() { _, _ = peer.Write(make([]byte, n)) }()
+				if _, err := io.ReadFull(c, make([]byte, n)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			receive(tc.received)
+			c.demand(2900)
+			if got := time.Until(c.watch.deadline); got != tc.wait {
+				t.Fatalf("mode %d: got %v, want %v", tc.mode, got, tc.wait)
+			}
+			if tc.reply {
+				receive(500)
+				if !c.watch.deadline.IsZero() {
+					t.Fatal("timer stayed armed after a reply")
+				}
+				if tc.wait == remoteWait {
+					// A concurrent timeout on another connection must not
+					// shorten the next wait on a connection that replied.
+					history.slot(tc.mode).mark(local.RemoteAddr().String())
+					c.demand(2900)
+					if time.Until(c.watch.deadline) != remoteReuseWait || !history.slot(tc.mode).take(local.RemoteAddr().String()) {
+						t.Fatal("reply did not protect the rest of the stream")
+					}
+					receive(7200)
+				}
+			} else {
+				time.Sleep(tc.wait)
+				synctest.Wait()
+				if c.watch.active.Load() || history.primary.take(local.RemoteAddr().String()) {
+					t.Fatal("bad timeout or polluted primary slot")
+				}
+				time.Sleep(520 * time.Millisecond)
+			}
+			c.Close()
+			peer.Close()
+		}
+	})
+}
+
+func TestRegionalPreconnectCannotTakeRetry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var history mediaRetries
+		// Both existing and in-flight sockets predate the first timeout.
+		// The latter starts its watch only after the timeout.
+		begun := time.Now()
+		open := func(start time.Time) *recordConn {
+			local, peer := net.Pipe()
+			t.Cleanup(func() { peer.Close() })
+			c := &recordConn{Conn: local, retries: &history, dialStarted: start}
+			t.Cleanup(func() { c.Close() })
+			c.startWatch(slowGG6Media)
+			go func() { _, _ = peer.Write([]byte("hello")) }()
+			if _, err := io.ReadFull(c, make([]byte, 5)); err != nil {
+				t.Fatal(err)
+			}
+			return c
+		}
+		pending := open(begun)
+		time.Sleep(time.Second)
+		history.rr1GG6.mark(pending.RemoteAddr().String())
+		time.Sleep(500 * time.Millisecond)
+		slowDial := open(begun)
+		fresh := open(time.Now())
+		for _, c := range []*recordConn{pending, slowDial, fresh} {
+			c.demand(2900)
+			want := remoteReuseWait
+			if c == fresh {
+				want = remoteWait
+			}
+			if got := time.Until(c.watch.deadline); got != want {
+				t.Fatalf("wait %v, want %v", got, want)
+			}
+		}
+		if history.rr1GG6.take(pending.RemoteAddr().String()) {
+			t.Fatal("unconsumed retry")
+		}
 	})
 }

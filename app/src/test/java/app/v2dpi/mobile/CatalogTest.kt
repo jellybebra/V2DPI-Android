@@ -65,6 +65,80 @@ class CatalogTest {
         }
     }
 
+    @Test fun onlyBuiltinCanTryAnApprovedYouTubeSpare() {
+        val first = "rr1---sn-gvnuxaxjvh-3gg6.googlevideo.com"
+        val other = "rr5---sn-gvnuxaxjvh-3ggz.googlevideo.com"
+        val spare = "rr6---sn-gvnuxaxjvh-3ggz.googlevideo.com"
+        fun activated(profile: Profile = Profile(), catalog: Catalog = current): List<String> {
+            val rows = JSONObject(networkOptions(profile, catalog)).getJSONArray("outbounds")
+            val mobile = (0 until rows.length()).map(rows::getJSONObject).single { it.getString("tag") == "dpi" }
+            val names = mobile.optJSONArray("youtube_tcp_fallback") ?: return emptyList()
+            return (0 until names.length()).map(names::getString)
+        }
+        assertEquals(listOf(first, other), activated())
+        val manual = Profile(preset = Preset.CUSTOM)
+        assertTrue(activated(manual).isEmpty())
+        for (route in Route.entries) {
+            assertTrue(activated(manual.copy(routes = mapOf("youtube" to route))).isEmpty())
+            assertTrue(activated(manual.copy(custom = mapOf(spare to route))).isEmpty())
+        }
+        // Excluding the spare must still win when the numbered region is active.
+        val blocked = next { it.getJSONObject("youtube").getJSONArray("blocked").put(spare) }
+        assertEquals(listOf(first), activated(catalog = requireNotNull(Catalog.newer(blocked, current))))
+        val withdrawn = next { it.getJSONObject("youtube").put("regionalTcp", JSONArray(listOf(other))) }
+        assertEquals(listOf(other), activated(catalog = requireNotNull(Catalog.newer(withdrawn, current))))
+    }
+
+    @Test fun onlyExactBuiltInMediaPeersCanUseQuic() {
+        val expected = mapOf(
+            "rr3---sn-8ph2xajvh-3ggl.googlevideo.com" to "128.75.235.206/32",
+            "rr5---sn-8ph2xajvh-3ggl.googlevideo.com" to "128.75.235.208/32",
+            "rr6---sn-8ph2xajvh-3ggl.googlevideo.com" to "128.75.235.209/32",
+            "rr2---sn-8ph2xajvh-3ggs.googlevideo.com" to "89.113.122.109/32",
+            "r7---sn-ug5onuxaxjvh-n8v6.googlevideo.com" to "188.43.61.146/32",
+            "rr7---sn-ug5onuxaxjvh-n8v6.googlevideo.com" to "188.43.61.146/32",
+        )
+        fun peers(profile: Profile = Profile(), catalog: Catalog = current): Map<String, String> {
+            val config = JSONObject(networkOptions(profile, catalog))
+            val items = config.getJSONObject("route").getJSONArray("rules")
+            val rules = (0 until items.length()).map(items::getJSONObject)
+            val hits = rules.filter { it.optBoolean("udp_connect") }
+            val out = config.getJSONArray("outbounds")
+            val dpi = (0 until out.length()).map(out::getJSONObject).single { it.getString("tag") == "dpi" }
+            assertEquals(hits.isNotEmpty(), dpi.optBoolean("youtube_quic"))
+            val deny = rules.indexOfFirst { it.optString("action") == "reject" &&
+                it.optString("network") == "udp" && it.optJSONArray("domain_suffix")?.toString()?.contains("googlevideo.com") == true }
+            return hits.associate { r ->
+                assertTrue(rules.indexOf(r) < deny)
+                assertEquals("logical", r.getString("type"))
+                assertEquals("and", r.getString("mode"))
+                assertEquals("dpi", r.getString("outbound"))
+                val conditions = r.getJSONArray("rules")
+                val host = conditions.getJSONObject(0)
+                assertEquals("udp", host.getString("network"))
+                assertEquals("quic", host.getString("protocol"))
+                assertEquals(443, host.getInt("port"))
+                assertEquals(1, host.getJSONArray("domain").length())
+                val ips = conditions.getJSONObject(1).getJSONArray("ip_cidr")
+                assertEquals(1, ips.length())
+                host.getJSONArray("domain").getString(0) to ips.getString(0)
+            }
+        }
+        assertEquals(expected, peers())
+        for (route in Route.entries) {
+            assertTrue(peers(Profile(preset = Preset.CUSTOM, routes = mapOf("youtube" to route))).isEmpty())
+        }
+        for (host in expected.keys) {
+            val excluded = next { it.getJSONObject("youtube").getJSONArray("blocked").put(host) }
+            assertEquals(expected - host, peers(catalog = requireNotNull(Catalog.newer(excluded, current))))
+        }
+        for (group in listOf("8ph2xajvh-3ggl", "8ph2xajvh-3ggs", "ug5onuxaxjvh-n8v6")) {
+            val regional = next { it.getJSONObject("youtube").getJSONArray("groups").put(group) }
+            assertEquals(expected.filterKeys { !it.endsWith("---sn-$group.googlevideo.com") },
+                peers(catalog = requireNotNull(Catalog.newer(regional, current))))
+        }
+    }
+
     @Test fun onlyKnownGroupsWithSignedExceptionsExpand() {
         val raw = next { shared ->
             val youtube = shared.getJSONObject("youtube")
