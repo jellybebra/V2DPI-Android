@@ -114,17 +114,35 @@ fun DomainPage(model: AppModel, profile: Profile, picked: String, back: () -> Un
     val editing = picked in profile.custom
     var value by rememberSaveable { mutableStateOf(picked) }
     var choice by rememberSaveable { mutableStateOf(profile.custom[picked] ?: Route.DPI) }
-    var error by rememberSaveable { mutableStateOf<String?>(null) }
+    var submitted by rememberSaveable { mutableStateOf(false) }
+    val host = remember(value) { domain(value) }
+    val error = when {
+        value.isBlank() -> null
+        host == null && (submitted || value.trim().any { it in ":/?# " }) ->
+            "Введите домен без https://, пути и порта"
+        host != null && host != picked && host in profile.custom -> "Для этого домена уже есть правило"
+        !editing && profile.custom.size >= Profile.CUSTOM_LIMIT -> "Сохранено уже 100 доменов"
+        else -> null
+    }
     var delete by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         Header(if (editing) "Свой домен" else "Новый домен", back) {
             if (editing) TapIcon(Glyph.Trash, "Удалить домен", { delete = true })
         }
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp)) {
-            InputField(value, { value = it.take(254); error = null }, "Домен", "example.com", error)
+            InputField(value, { value = it.take(254); submitted = false }, "Домен", "example.com", error)
             if (error == null) {
-                Line("Правило действует и для поддоменов.", 13, FontWeight.Medium, p.faint,
-                    Modifier.padding(9.dp), lines = 2)
+                val hint = if (host == null) "Правило действует и для поддоменов."
+                    else "Правило для $host и его поддоменов."
+                Line(hint, 13, FontWeight.Medium, p.faint, Modifier.padding(9.dp), lines = 4)
+            }
+            if (profile.preset != Preset.CUSTOM) {
+                Row(Modifier.fillMaxWidth().background(p.well, RoundedCornerShape(14.dp)).padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Mark(Glyph.Layers, p.primary, 20.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Line("После сохранения включится профиль «Мои маршруты».", 13, FontWeight.Medium, lines = 4)
+                }
             }
             Section("Маршрут")
             Block {
@@ -135,23 +153,18 @@ fun DomainPage(model: AppModel, profile: Profile, picked: String, back: () -> Un
             }
             Spacer(Modifier.height(20.dp))
             val requiresServer = !profile.configured(choice) && !profile.needsWarp(choice)
-            MainButton(if (requiresServer) "Настроить ${choice.label}" else "Сохранить", enabled = value.isNotBlank()) {
-                if (requiresServer) add(choice)
-                else {
-                    val domain = domain(value)
-                    when {
-                        domain == null -> error = "Введите домен без https://, пути и порта"
-                        domain != picked && domain in profile.custom -> error = "Для этого домена уже есть правило"
-                        !editing && profile.custom.size >= Profile.CUSTOM_LIMIT -> error = "Сохранено уже 100 доменов"
-                        profile.needsWarp(choice) -> {
-                            model.providers.requestWarp(WarpTarget.Domain(if (editing) picked else "", domain, choice))
+            MainButton(if (requiresServer) "Настроить ${choice.label}" else "Сохранить",
+                enabled = value.isNotBlank() && error == null) {
+                when {
+                    host == null -> submitted = true
+                    requiresServer -> add(choice)
+                    profile.needsWarp(choice) ->
+                        model.providers.requestWarp(WarpTarget.Domain(if (editing) picked else "", host, choice))
+                    else -> {
+                        model.save {
+                            it.copy(custom = (it.custom - picked) + (host to choice), preset = Preset.CUSTOM)
                         }
-                        else -> {
-                            model.save {
-                                it.copy(custom = (it.custom - picked) + (domain to choice), preset = Preset.CUSTOM)
-                            }
-                            back()
-                        }
+                        back()
                     }
                 }
             }
