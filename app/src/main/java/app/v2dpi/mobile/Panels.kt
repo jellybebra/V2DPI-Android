@@ -3,6 +3,7 @@ package app.v2dpi.mobile
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.*
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -80,6 +81,29 @@ fun RouteChoices(selected: Route, profile: Profile, service: Service? = null,
         selected == Route.PROTON, Glyph.Shield) { change(Route.PROTON) }
     Choice("Напрямую", "Без обработки трафика",
         selected == Route.DIRECT, Glyph.Globe, paint.faint) { change(Route.DIRECT) }
+}
+
+@Composable
+private fun ServiceDomains(service: Service) {
+    var expanded by remember(service.id) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(bottom = 10.dp)
+        .clip(RoundedCornerShape(16.dp)).background(paint.well)) {
+        Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { expanded = !expanded }
+            .semantics { stateDescription = if (expanded) "Развёрнуто" else "Свёрнуто" }
+            .heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Mark(Glyph.Globe, paint.faint, 19.dp)
+            Spacer(Modifier.width(10.dp))
+            Line("Домены в каталоге · ${service.domains.size}", 14, modifier = Modifier.weight(1f), lines = 2)
+            Mark(if (expanded) Glyph.Up else Glyph.Down, paint.ink, 18.dp)
+        }
+        if (expanded) {
+            SelectionContainer {
+                Text(service.domains.joinToString("\n"), Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
+                    fontFamily = inter, color = paint.ink, fontSize = 14.sp, lineHeight = 23.sp)
+            }
+        }
+    }
 }
 
 @Composable
@@ -197,6 +221,7 @@ fun Popup(
                     }
                 }
                 Panel.ROUTE -> if (current != null) {
+                    ServiceDomains(current)
                     RouteChoices(profile.route(current), profile, current, reserve = { open(Panel.TELEGRAM) }) { mode ->
                         if (mode == Route.VLESS && profile.server == null) add("route")
                         else if (profile.needsWarp(mode)) model.providers.requestWarp(WarpTarget.Rule(current, mode))

@@ -10,12 +10,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.selection.*
 import androidx.compose.foundation.shape.*
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
@@ -24,6 +25,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.*
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.*
 import androidx.lifecycle.compose.*
 import kotlinx.coroutines.*
@@ -78,9 +80,30 @@ fun routeColor(route: Route) = when (route) {
 }
 
 @Composable
-private fun RuleRow(key: String, title: String, route: Route, profile: Profile, onClick: () -> Unit) {
+private fun ListFilter(allLabel: String, filteredLabel: String, filtered: Boolean, change: (Boolean) -> Unit) {
+    val p = paint
+    Row(Modifier.fillMaxWidth().selectableGroup().height(IntrinsicSize.Min)
+        .background(p.well, RoundedCornerShape(16.dp)).padding(4.dp)) {
+        for (option in listOf(false, true)) {
+            val selected = option == filtered
+            Box(Modifier.weight(if (option) 1.65f else 1f).fillMaxHeight().heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(12.dp)).background(if (selected) p.primary else p.well)
+                .selectable(selected, role = Role.RadioButton) { change(option) }
+                .padding(horizontal = 6.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
+                Text(if (option) filteredLabel else allLabel, fontFamily = inter, fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp, lineHeight = 17.sp, textAlign = TextAlign.Center,
+                    color = if (selected) p.contrast else p.ink)
+            }
+        }
+    }
+}
+
+@Composable
+private fun RuleRow(rule: RuleMatch, profile: Profile, onClick: () -> Unit) {
+    val key = rule.serviceId ?: "custom"
+    val route = rule.route
     val waiting = !profile.configured(route)
-    val color = if (waiting) paint.faint else routeColor(route)
+    val color = if (waiting) paint.warning else routeColor(route)
     val label = when {
         waiting && route == Route.PROTON && profile.proton == null -> "Нужен .conf"
         waiting -> if (route == Route.VLESS) "Нужен VLESS" else "Нужен WARP"
@@ -92,11 +115,17 @@ private fun RuleRow(key: String, title: String, route: Route, profile: Profile, 
         .padding(horizontal = 15.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
         Brand(key)
         Spacer(Modifier.width(12.dp))
-        FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.SpaceBetween,
-            verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-            Line(title, 15, FontWeight.Bold, modifier = Modifier.padding(end = 5.dp), lines = 2)
-            Line(label, 12, FontWeight.SemiBold, color,
-                Modifier.background(paint.well, RoundedCornerShape(10.dp)).padding(horizontal = 9.dp, vertical = 6.dp))
+        Column(Modifier.weight(1f)) {
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                Line(rule.title, 15, FontWeight.Bold, modifier = Modifier.padding(end = 5.dp), lines = 2)
+                Line(label, 12, FontWeight.SemiBold, color, Modifier
+                    .background(if (waiting) color.copy(alpha = .09f) else paint.well, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 9.dp, vertical = 6.dp), lines = 2)
+            }
+            rule.matchedDomain?.let {
+                Line(it, 13, FontWeight.Medium, paint.faint, Modifier.padding(top = 4.dp), lines = 2)
+            }
         }
         Spacer(Modifier.width(6.dp))
         Mark(Glyph.Arrow, paint.dim, 14.dp, 2.2f)
@@ -107,26 +136,28 @@ private fun RuleRow(key: String, title: String, route: Route, profile: Profile, 
 fun Rules(catalog: Catalog, profile: Profile, choose: () -> Unit, checkRules: () -> Unit, edit: (String, Boolean) -> Unit) {
     val p = paint
     var search by rememberSaveable { mutableStateOf("") }
-    val term = search.lowercase().trim()
-    val items = catalog.services.filter { item ->
-        term in item.title.lowercase() || item.domains.any { term in it }
-    }
-    val own = profile.custom.filterKeys { term in it }.takeIf { profile.preset == Preset.CUSTOM }.orEmpty()
+    var pendingOnly by rememberSaveable { mutableStateOf(false) }
+    val matches = remember(catalog, profile, search) { RuleSearch(catalog, profile, search) }
+    val visible = if (pendingOnly) matches.pending else matches.all
+    val (custom, services) = visible.partition { it.serviceId == null }
     Column {
         Header("Маршруты") {
             TapIcon(Glyph.Refresh, "Проверить обновления правил", checkRules)
             Spacer(Modifier.width(10.dp))
             TapIcon(Glyph.Plus, "Добавить домен", { edit("", true) }, solid = true)
         }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 14.dp)) {
+        LazyColumn(Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 14.dp)) {
             item {
                 FilterBox(search, "Найти сервис или домен") { search = it }
-                Row(Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(16.dp))
-                    .clickable(onClick = choose).padding(vertical = 10.dp, horizontal = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                    .clickable(role = Role.Button, onClick = choose).heightIn(min = 52.dp)
+                    .padding(vertical = 8.dp, horizontal = 5.dp), verticalAlignment = Alignment.CenterVertically) {
                     Line("Профиль", 13, FontWeight.SemiBold, p.faint)
-                    Spacer(Modifier.weight(1f))
-                    Line(profile.preset.title, 14, FontWeight.Bold, p.primary)
+                    Spacer(Modifier.width(10.dp))
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                        Line(profile.preset.title, 14, FontWeight.Bold, p.primary, lines = 2)
+                    }
                     Spacer(Modifier.width(5.dp))
                     Mark(Glyph.Arrow, p.primary, 14.dp, 2.2f)
                 }
@@ -134,33 +165,57 @@ fun Rules(catalog: Catalog, profile: Profile, choose: () -> Unit, checkRules: ()
                     Line("Для отдельных правил выберите «Мои маршруты». Локальная сеть и исключённые приложения идут напрямую.",
                         14, FontWeight.Medium, p.faint, Modifier.padding(6.dp, 6.dp, 6.dp, 14.dp), 4)
                 }
-                if (own.isNotEmpty()) {
-                    Block {
-                        own.toList().forEachIndexed { index, (domain, mode) ->
-                            if (index > 0) DividerLine(66)
-                            RuleRow("custom", domain, mode, profile) { edit(domain, true) }
-                        }
-                    }
-                    Section("Сервисы")
+                ListFilter("Все · ${matches.all.size}", "Нужна настройка · ${matches.pending.size}", pendingOnly) {
+                    pendingOnly = it
                 }
-                if (items.isEmpty() && own.isEmpty()) {
-                    Block {
-                        Line("Ничего не найдено", 16, FontWeight.Bold, modifier = Modifier.padding(18.dp))
-                        TextButton(onClick = { edit(term, true) }, modifier = Modifier.padding(start = 6.dp, bottom = 8.dp)) {
-                            Line("Добавить домен", color = p.primary)
+                if (custom.isEmpty()) Spacer(Modifier.height(12.dp))
+                if (visible.isEmpty()) EmptyRules(search, matches.all.size, profile,
+                    reset = { search = ""; pendingOnly = false },
+                    showAll = { pendingOnly = false },
+                    edit = { edit(it, true) })
+            }
+            for (rules in listOf(custom, services)) {
+                if (rules.isEmpty()) continue
+                val own = rules.first().serviceId == null
+                if (custom.isNotEmpty()) item { Section(if (own) "Свои домены" else "Сервисы") }
+                itemsIndexed(rules, key = { _, rule -> rule.serviceId ?: rule.title }) { index, rule ->
+                    val top = if (index == 0) 20.dp else 0.dp
+                    val bottom = if (index == rules.lastIndex) 20.dp else 0.dp
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(top, top, bottom, bottom)).background(p.card)) {
+                        if (index > 0) DividerLine(66)
+                        RuleRow(rule, profile) {
+                            if (profile.fullRoute != null) choose() else edit(rule.serviceId ?: rule.title, own)
                         }
                     }
                 }
             }
-            itemsIndexed(items, key = { _, service -> service.id }) { index, service ->
-                val top = if (index == 0) 20.dp else 0.dp
-                val bottom = if (index == items.lastIndex) 20.dp else 0.dp
-                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(top, top, bottom, bottom)).background(p.card)) {
-                    if (index > 0) DividerLine(66)
-                    RuleRow(service.id, service.title, profile.route(service), profile) {
-                        if (profile.fullRoute != null) choose() else edit(service.id, false)
-                    }
+        }
+    }
+}
+
+@Composable
+private fun EmptyRules(search: String, matches: Int, profile: Profile, reset: () -> Unit,
+                       showAll: () -> Unit, edit: (String) -> Unit) {
+    Block {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (matches > 0) {
+                Line(if (search.isBlank()) "Все маршруты настроены" else "Найденные маршруты уже настроены",
+                    16, FontWeight.Bold, lines = 3)
+                MainButton("Показать все · $matches", onTap = showAll)
+            } else {
+                val candidate = domain(search)
+                val existing = candidate != null && candidate in profile.custom
+                Line(if (existing) "Домен в профиле «Мои маршруты»" else "Ничего не найдено",
+                    16, FontWeight.Bold, lines = 2)
+                if (candidate != null) {
+                    Line(candidate, 14, FontWeight.Medium, paint.faint, lines = 3)
+                    MainButton(if (existing) "Открыть правило" else "Добавить домен",
+                        glyph = if (existing) Glyph.Globe else Glyph.Plus) { edit(candidate) }
+                } else {
+                    Line("Проверьте название сервиса или введите домен без https:// и пути.",
+                        14, FontWeight.Medium, paint.faint, lines = 4)
                 }
+                TextButton(onClick = reset) { Line("Сбросить поиск", 14) }
             }
         }
     }
@@ -256,40 +311,67 @@ fun Settings(profile: Profile, upgrade: String?, back: () -> Unit, panel: (Panel
 @Composable
 fun AppsPage(model: AppModel, profile: Profile, back: () -> Unit) {
     val installed by model.apps.collectAsStateWithLifecycle()
-    var selected by remember { mutableStateOf(profile.excluded) }
+    var selected by rememberSaveable(stateSaver = Saver<Set<String>, ArrayList<String>>(
+        save = { ArrayList(it) }, restore = { it.toSet() }
+    )) { mutableStateOf(profile.excluded) }
     var query by rememberSaveable { mutableStateOf("") }
+    var onlySelected by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) { model.loadApps() }
-    Column {
+    // Keep saved and restored exclusions editable even when an app loses its launcher entry.
+    val apps = remember(installed, profile.excluded) {
+        val available = installed.orEmpty()
+        val missing = (profile.excluded + selected - available.map { it.pkg }.toSet()).map { Installed(it, it) }
+        (available + missing).sortedByDescending { it.pkg in profile.excluded }
+    }
+    val visible = remember(apps, query, onlySelected, selected) {
+        val term = query.trim()
+        apps.filter { (!onlySelected || it.pkg in selected) &&
+            (it.label.contains(term, true) || it.pkg.contains(term, true)) }
+    }
+    Column(Modifier.fillMaxSize()) {
         Header("Исключения", back)
-        Column(Modifier.weight(1f).padding(horizontal = 20.dp)) {
-            Line("Выбранные приложения будут работать в обход V2DPI.", 14, FontWeight.Medium,
-                paint.faint, Modifier.padding(start = 3.dp, bottom = 16.dp), lines = 3)
-            FilterBox(query, "Найти приложение") { query = it }
-            Spacer(Modifier.height(14.dp))
-            if (installed == null) {
-                CircularProgressIndicator(Modifier.padding(28.dp).align(Alignment.CenterHorizontally))
-            } else {
-                val list = remember(installed, query) {
-                    val apps = installed.orEmpty()
-                    val missing = profile.excluded.minus(apps.map { it.pkg }.toSet()).map { Installed(it, it) }
-                    (apps + missing).filter { it.label.contains(query, true) || it.pkg.contains(query, true) }
-                        .sortedByDescending { it.pkg in profile.excluded }
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 20.dp)) {
+            item {
+                Line("Выбранные приложения работают в обход V2DPI.", 14, FontWeight.Medium,
+                    paint.faint, Modifier.padding(start = 3.dp, bottom = 16.dp), lines = 4)
+                FilterBox(query, "Найти приложение") { query = it }
+                Spacer(Modifier.height(10.dp))
+                ListFilter("Все · ${apps.size}", "Выбрано · ${selected.size}", onlySelected) { onlySelected = it }
+                Spacer(Modifier.height(14.dp))
+            }
+            if (installed == null) item {
+                Box(Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
                 }
-                if (list.isEmpty()) Line("Нет приложений", color = paint.faint, modifier = Modifier.padding(12.dp))
-                LazyColumn(Modifier.clip(RoundedCornerShape(24.dp)).background(paint.card)) {
-                    items(list, key = { it.pkg }) { app ->
-                        val checked = app.pkg in selected
-                        Row(Modifier.fillMaxWidth().clickable(role = Role.Checkbox) {
-                            selected = if (checked) selected - app.pkg else selected + app.pkg
-                        }.semantics { this.selected = checked }.padding(horizontal = 17.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Line(app.label, 15, FontWeight.Bold)
-                                if (app.pkg != app.label) Line(app.pkg, 12, FontWeight.Medium, paint.faint)
-                            }
-                            Checkbox(checked, onCheckedChange = null)
-                        }
+            } else if (visible.isEmpty()) item {
+                Block {
+                    val title = when {
+                        apps.isEmpty() -> "Нет доступных приложений"
+                        onlySelected && selected.isEmpty() -> "Нет выбранных приложений"
+                        onlySelected -> "Среди выбранных нет совпадений"
+                        else -> "Ничего не найдено"
                     }
+                    Line(title, 16, FontWeight.Bold, modifier = Modifier.padding(18.dp), lines = 3)
+                    if (apps.isNotEmpty()) TextButton(onClick = {
+                        query = ""
+                        onlySelected = false
+                    }, modifier = Modifier.padding(start = 6.dp, bottom = 8.dp)) {
+                        Line("Показать все", color = paint.primary)
+                    }
+                }
+            } else itemsIndexed(visible, key = { _, app -> app.pkg }) { index, app ->
+                val checked = app.pkg in selected
+                val top = if (index == 0) 20.dp else 0.dp
+                val bottom = if (index == visible.lastIndex) 20.dp else 0.dp
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(top, top, bottom, bottom)).background(paint.card)
+                    .toggleable(checked, role = Role.Checkbox, onValueChange = {
+                        selected = if (it) selected + app.pkg else selected - app.pkg
+                    }).padding(horizontal = 17.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                        Line(app.label, 15, FontWeight.Bold, lines = 2)
+                        if (app.pkg != app.label) Line(app.pkg, 12, FontWeight.Medium, paint.faint, lines = 2)
+                    }
+                    Checkbox(checked, onCheckedChange = null)
                 }
             }
         }
